@@ -1,0 +1,205 @@
+"""
+Multi-channel alert dispatcher: Telegram, Email (SMTP), SMS (Africa's Talking / Twilio),
+WhatsApp (Meta Cloud API / Twilio), and Slack/Discord/Generic Webhooks.
+"""
+import asyncio
+import logging
+import smtplib
+from email.message import EmailMessage
+from datetime import datetime, timezone
+import httpx
+
+from app.core.config import settings as env_settings
+from app.core.database import SessionLocal
+from app.models.settings import AppSettings
+
+logger = logging.getLogger(__name__)
+TELEGRAM_API = "https://api.telegram.org/bot{token}/sendMessage"
+
+
+def _load_settings() -> AppSettings | None:
+    db = SessionLocal()
+    try:
+        return db.query(AppSettings).filter(AppSettings.id == 1).first()
+    finally:
+        db.close()
+
+
+async def send_telegram(message: str, token: str | None = None, chat_id: str | None = None) -> bool:
+    s = _load_settings() if (not token or not chat_id) else None
+    token = token or (s.telegram_bot_token if s else None) or env_settings.TELEGRAM_BOT_TOKEN
+    chat_id = chat_id or (s.telegram_chat_id if s else None) or env_settings.TELEGRAM_CHAT_ID
+    if not token or not chat_id:
+        return False
+    url = TELEGRAM_API.format(token=token)
+    async with httpx.AsyncClient() as client:
+        try:
+            resp = await client.post(url, json={"chat_id": chat_id, "text": message, "parse_mode": "HTML"}, timeout=6)
+            return resp.status_code == 200
+        except Exception as e:
+            logger.warning(f"Telegram failed: {e}")
+            return False
+
+
+def _send_email_sync(s: AppSettings, subject: str, body: str) -> bool:
+    if not (s and s.smtp_host and s.smtp_user and s.smtp_password and s.alert_emails):
+        return False
+    recipients = [e.strip() for e in s.alert_emails.split(",") if e.strip()]
+    if not recipients:
+        return False
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = s.smtp_user
+    msg["To"] = ", ".join(recipients)
+    msg.set_content(body)
+
+    port = s.smtp_port or 587
+    try:
+        if port == 465:
+            with smtplib.SMTP_SSL(s.smtp_host, port, timeout=10) as srv:
+                srv.login(s.smtp_user, s.smtp_password)
+                srv.send_message(msg)
+        else:
+            with smtplib.SMTP(s.smtp_host, port, timeout=10) as srv:
+                srv.starttls()
+                srv.login(s.smtp_user, s.smtp_password)
+                srv.send_message(msg)
+        return True
+    except Exception as e:
+        logger.warning(f"Email failed: {e}")
+        return False
+
+
+async def send_email(subject: str, body: str, s: AppSettings | None = None) -> bool:
+    s = s or _load_settings()
+    if not s:
+        return False
+    return await asyncio.to_thread(_send_email_sync, s, subject, body)
+
+
+async def send_sms(text: str, s: AppSettings | None = None) -> bool:
+    s = s or _load_settings()
+    if not (s and s.sms_provider and s.sms_username and s.sms_api_key and s.alert_phones):
+        return False
+    phones = [p.strip() for p in s.alert_phones.split(",") if p.strip()]
+    if not phones:
+        return False
+
+    async with httpx.AsyncClient(timeout=10) as client:
+        try:
+            if s.sms_provider == "africastalking":
+                url = "https://api.africastalking.com/version1/messaging"
+                if s.sms_username.lower() == "sandbox":
+                    url = "https://api.sandbox.africastalking.com/version1/messaging"
+                data = {"username": s.sms_username, "to": ",".join(phones), "message": text}
+                if s.sms_sender_id:
+                    data["from"] = s.sms_sender_id
+                resp = await client.post(
+                    url,
+                    data=data,
+                    headers={"apiKey": s.sms_api_key, "Accept": "application/json"},
+                )
+                return resp.status_code in (200, 201)
+
+            if s.sms_provider == "twilio":
+                url = f"https://api.twilio.com/2010-04-01/Accounts/{s.sms_username}/Messages.json"
+                ok = True
+                for phone in phones:
+                    resp = await client.post(
+                        url,
+                        data={"To": phone, "From": s.sms_sender_id or "", "Body": text},
+                        auth=(s.sms_username, s.sms_api_key),
+                    )
+                    if resp.status_code not in (200, 201):
+                        ok = False
+                return ok
+        except Exception as e:
+            logger.warning(f"SMS failed: {e}")
+            return False
+    return False
+
+
+async def send_whatsapp(text: str, s: AppSettings | None = None) -> bool:
+    s = s or _load_settings()
+    if not (s and s.whatsapp_provider and s.whatsapp_phone_id and s.whatsapp_token and s.whatsapp_to):
+        return False
+    recipients = [p.strip() for p in s.whatsapp_to.split(",") if p.strip()]
+    if not recipients:
+        return False
+
+    async with httpx.AsyncClient(timeout=10) as client:
+        try:
+            if s.whatsapp_provider == "meta":
+                url = f"https://graph.facebook.com/v19.0/{s.whatsapp_phone_id}/messages"
+                ok = True
+                for to in recipients:
+                    clean_to = to.lstrip("+")
+                    resp = await client.post(
+                        url,
+                        json={
+                            "messaging_product": "whatsapp",
+                            "to": clean_to,
+                            "type": "text",
+                            "text": {"body": text},
+                        },
+                        headers={"Authorization": f"Bearer {s.whatsapp_token}"},
+                    )
+                    if resp.status_code not in (200, 201):
+                        ok = False
+                return ok
+
+            if s.whatsapp_provider == "twilio":
+                # whatsapp_token format: ACCOUNT_SID:AUTH_TOKEN
+                if ":" not in s.whatsapp_token:
+                    return False
+                sid, auth_tok = s.whatsapp_token.split(":", 1)
+                url = f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
+                from_wa = s.whatsapp_phone_id if s.whatsapp_phone_id.startswith("whatsapp:") else f"whatsapp:{s.whatsapp_phone_id}"
+                ok = True
+                for to in recipients:
+                    to_wa = to if to.startswith("whatsapp:") else f"whatsapp:{to}"
+                    resp = await client.post(
+                        url,
+                        data={"To": to_wa, "From": from_wa, "Body": text},
+                        auth=(sid, auth_tok),
+                    )
+                    if resp.status_code not in (200, 201):
+                        ok = False
+                return ok
+        except Exception as e:
+            logger.warning(f"WhatsApp failed: {e}")
+            return False
+    return False
+
+
+async def send_webhook(subject: str, text: str, s: AppSettings | None = None) -> bool:
+    s = s or _load_settings()
+    if not (s and s.webhook_url):
+        return False
+    payload = {
+        "title": subject,
+        "text": f"*{subject}*\n{text}",      # Slack compatible
+        "content": f"**{subject}**\n{text}", # Discord compatible
+        "message": text,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    async with httpx.AsyncClient(timeout=8) as client:
+        try:
+            resp = await client.post(s.webhook_url, json=payload)
+            return resp.status_code in (200, 201, 204)
+        except Exception as e:
+            logger.warning(f"Webhook failed: {e}")
+            return False
+
+
+async def dispatch_alert(subject: str, plain_text: str, html_text: str | None = None):
+    """Fire all configured notification channels in parallel."""
+    s = _load_settings()
+    await asyncio.gather(
+        send_telegram(html_text or plain_text),
+        send_email(subject, plain_text, s=s),
+        send_sms(f"{subject}: {plain_text}"[:300], s=s),
+        send_whatsapp(f"{subject}\n{plain_text}", s=s),
+        send_webhook(subject, plain_text, s=s),
+        return_exceptions=True,
+    )

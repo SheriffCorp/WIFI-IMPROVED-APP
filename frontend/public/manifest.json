@@ -1,0 +1,12 @@
+{
+  "name": "Wi-Fi Network Manager",
+  "short_name": "Wi-Fi Net",
+  "description": "Multi-Site Wi-Fi Network Asset Management & Monitoring",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0c4a6e",
+  "theme_color": "#0ea5e9",
+  "icons": [
+    { "src": "/wifi.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

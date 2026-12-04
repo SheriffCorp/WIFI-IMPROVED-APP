@@ -1,0 +1,14 @@
+# Python
+backend/.venv/
+__pycache__/
+*.pyc
+backend/wifiapp.db
+backend/uploads/
+backend/.env
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+.env
+.DS_Store
+~$*.docx

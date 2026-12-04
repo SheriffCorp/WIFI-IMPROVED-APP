@@ -1,0 +1,31 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wifiapp
+      POSTGRES_PASSWORD: wifiapp_change_me
+      POSTGRES_DB: wifiapp
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      - db
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://wifiapp:wifiapp_change_me@db:5432/wifiapp
+      SECRET_KEY: change-me-to-a-random-secret
+      PING_INTERVAL_SECONDS: 60
+      CORS_ORIGINS: '["http://localhost:8000"]'
+      # TELEGRAM_BOT_TOKEN: ""
+      # TELEGRAM_CHAT_ID: ""
+    volumes:
+      - uploads:/app/backend/uploads
+
+volumes:
+  pgdata:
+  uploads:

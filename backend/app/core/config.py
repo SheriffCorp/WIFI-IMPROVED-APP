@@ -11,7 +11,9 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "./uploads"
     CORS_ORIGINS: List[str] = ["http://localhost:5173", "http://localhost:3000"]
 
-    # Platform SMTP for Email Verification & Password Resets
+    # Platform Email (Resend HTTPS API recommended on Render, or SMTP fallback)
+    RESEND_API_KEY: str = ""
+    FROM_EMAIL: str = ""
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USER: str = ""

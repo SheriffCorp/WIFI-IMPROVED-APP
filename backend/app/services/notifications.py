@@ -78,7 +78,22 @@ async def send_email(subject: str, body: str, s: AppSettings | None = None) -> b
 
 
 async def send_platform_email(to_email: str, subject: str, body: str) -> bool:
-    """Send transactional email (verification / password reset) using platform SMTP or fallback AppSettings."""
+    """Send transactional email via Resend HTTPS API (if RESEND_API_KEY set) or SMTP fallback."""
+    if env_settings.RESEND_API_KEY and to_email:
+        sender = env_settings.FROM_EMAIL or "Wi-Fi Manager <onboarding@resend.dev>"
+        async with httpx.AsyncClient(timeout=10) as client:
+            try:
+                resp = await client.post(
+                    "https://api.resend.com/emails",
+                    json={"from": sender, "to": [to_email], "subject": subject, "text": body},
+                    headers={"Authorization": f"Bearer {env_settings.RESEND_API_KEY}"},
+                )
+                if resp.status_code in (200, 201):
+                    return True
+                logger.warning("Resend API error %s: %s", resp.status_code, resp.text)
+            except Exception as e:
+                logger.warning("Resend email failed: %s", e)
+
     host = env_settings.SMTP_HOST
     port = env_settings.SMTP_PORT or 587
     user = env_settings.SMTP_USER

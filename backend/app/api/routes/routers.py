@@ -9,16 +9,29 @@ from xml.sax.saxutils import escape
 
 from app.core.database import get_db
 from app.core.config import settings
-from app.core.security import get_current_user, require_tech_or_admin, require_admin
+from app.core.security import get_active_user, require_tech_or_admin, require_admin
 from app.models.site import Site
 from app.models.router import Router, RouterStatus, UptimeEvent
 from app.models.maintenance import MaintenanceLog
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.schemas.router import RouterCreate, RouterUpdate, RouterOut, StatsOut, UptimeEventOut
 from app.services import router_service
 from app.services.monitor import ping_ip, compute_uptime_30d
 
 router = APIRouter(prefix="/routers", tags=["routers"])
+
+
+def _org_scope(user: User) -> Optional[int]:
+    return None if user.role == UserRole.SUPER_ADMIN else user.organization_id
+
+
+def _get_scoped_router(db: Session, router_id: int, user: User) -> Router:
+    r = router_service.get_router(db, router_id)
+    if not r:
+        raise HTTPException(status_code=404, detail="Router not found")
+    if user.role != UserRole.SUPER_ADMIN and r.site and r.site.organization_id != user.organization_id:
+        raise HTTPException(status_code=404, detail="Router not found")
+    return r
 
 
 def _to_router_out(r) -> RouterOut:
@@ -39,11 +52,12 @@ def list_routers(
     power_source: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_active_user),
     db: Session = Depends(get_db),
 ):
     routers = router_service.get_routers(
-        db, skip, limit, site_id, building, power_source, status, search
+        db, skip, limit, site_id, building, power_source, status, search,
+        organization_id=_org_scope(user),
     )
     return [_to_router_out(r) for r in routers]
 
@@ -51,12 +65,29 @@ def list_routers(
 @router.post("/", response_model=RouterOut, status_code=201)
 def create_router(
     router_in: RouterCreate,
-    _: User = Depends(require_tech_or_admin),
+    user: User = Depends(require_tech_or_admin),
     db: Session = Depends(get_db),
 ):
-    site = db.query(Site).filter(Site.id == router_in.site_id).first()
+    q = db.query(Site).filter(Site.id == router_in.site_id)
+    if user.role != UserRole.SUPER_ADMIN:
+        q = q.filter(Site.organization_id == user.organization_id)
+    site = q.first()
     if not site:
         raise HTTPException(status_code=404, detail=f"Site {router_in.site_id} not found")
+
+    if user.role != UserRole.SUPER_ADMIN and user.organization:
+        current_count = (
+            db.query(Router)
+            .join(Site, Router.site_id == Site.id)
+            .filter(Site.organization_id == user.organization_id)
+            .count()
+        )
+        if current_count >= user.organization.max_routers:
+            raise HTTPException(
+                status_code=402,
+                detail=f"Plan limit reached ({user.organization.max_routers} routers). Upgrade your plan to add more.",
+            )
+
     existing = router_service.get_router_by_site_and_tag(db, router_in.site_id, router_in.tag_id)
     if existing:
         raise HTTPException(status_code=400, detail=f"Tag ID {router_in.tag_id} already exists in this site")
@@ -67,28 +98,28 @@ def create_router(
 @router.get("/stats", response_model=StatsOut)
 def get_stats(
     site_id: Optional[int] = Query(None),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_active_user),
     db: Session = Depends(get_db),
 ):
-    return router_service.get_stats(db, site_id=site_id)
+    return router_service.get_stats(db, site_id=site_id, organization_id=_org_scope(user))
 
 
 @router.get("/geojson")
 def get_geojson(
     site_id: Optional[int] = Query(None),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_active_user),
     db: Session = Depends(get_db),
 ):
-    return router_service.get_geojson(db, site_id=site_id)
+    return router_service.get_geojson(db, site_id=site_id, organization_id=_org_scope(user))
 
 
 @router.get("/reports/summary")
 def get_reports_summary(
     site_id: Optional[int] = Query(None),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_active_user),
     db: Session = Depends(get_db),
 ):
-    routers = router_service.get_routers(db, limit=5000, site_id=site_id)
+    routers = router_service.get_routers(db, limit=5000, site_id=site_id, organization_id=_org_scope(user))
     total = len(routers)
     total_asset_value = round(sum(r.purchase_cost or 0 for r in routers), 2)
     valued_count = sum(1 for r in routers if r.purchase_cost is not None)
@@ -148,16 +179,16 @@ def get_reports_summary(
 @router.get("/export/csv")
 def export_csv(
     site_id: Optional[int] = Query(None),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_active_user),
     db: Session = Depends(get_db),
 ):
-    routers = router_service.get_routers(db, limit=5000, site_id=site_id)
+    routers = router_service.get_routers(db, limit=5000, site_id=site_id, organization_id=_org_scope(user))
     buf = io.StringIO()
     fields = [
         "site_code", "tag_id", "router_name", "bssid_2ghz", "bssid_5ghz",
         "management_ip", "building", "floor_or_pole", "mount_location",
         "gps_lat", "gps_lon", "power_source", "power_chain_order",
-        "hardware_model", "ssid", "status", "notes"
+        "hardware_model", "ssid", "purchase_cost", "installed_at", "status", "notes"
     ]
     writer = csv.DictWriter(buf, fieldnames=fields)
     writer.writeheader()
@@ -178,6 +209,8 @@ def export_csv(
             "power_chain_order": r.power_chain_order if r.power_chain_order is not None else "",
             "hardware_model": r.hardware_model or "",
             "ssid": r.ssid or "",
+            "purchase_cost": r.purchase_cost if r.purchase_cost is not None else "",
+            "installed_at": r.installed_at or "",
             "status": r.status.value if r.status else "UNKNOWN",
             "notes": r.notes or "",
         })
@@ -191,10 +224,10 @@ def export_csv(
 @router.get("/export/kml")
 def export_kml(
     site_id: Optional[int] = Query(None),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_active_user),
     db: Session = Depends(get_db),
 ):
-    routers = router_service.get_routers(db, limit=5000, site_id=site_id)
+    routers = router_service.get_routers(db, limit=5000, site_id=site_id, organization_id=_org_scope(user))
     placemarks = []
     for r in routers:
         if r.gps_lat is None or r.gps_lon is None:
@@ -229,10 +262,13 @@ def export_kml(
 async def import_csv(
     site_id: int = Form(...),
     file: UploadFile = File(...),
-    _: User = Depends(require_tech_or_admin),
+    user: User = Depends(require_tech_or_admin),
     db: Session = Depends(get_db),
 ):
-    site = db.query(Site).filter(Site.id == site_id).first()
+    q = db.query(Site).filter(Site.id == site_id)
+    if user.role != UserRole.SUPER_ADMIN:
+        q = q.filter(Site.organization_id == user.organization_id)
+    site = q.first()
     if not site:
         raise HTTPException(status_code=404, detail="Site not found")
 
@@ -255,7 +291,12 @@ async def import_csv(
         if tag_id:
             existing = router_service.get_router_by_site_and_tag(db, site_id, tag_id)
         if not existing and bssid:
-            existing = db.query(Router).filter(Router.bssid_2ghz == bssid).first()
+            existing = (
+                db.query(Router)
+                .join(Site, Router.site_id == Site.id)
+                .filter(Site.organization_id == site.organization_id, Router.bssid_2ghz == bssid)
+                .first()
+            )
 
         try:
             if existing:
@@ -307,46 +348,40 @@ async def import_csv(
 
 
 @router.get("/{router_id}", response_model=RouterOut)
-def get_router(router_id: int, _: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    r = router_service.get_router(db, router_id)
-    if not r:
-        raise HTTPException(status_code=404, detail="Router not found")
-    return _to_router_out(r)
+def get_router(router_id: int, user: User = Depends(get_active_user), db: Session = Depends(get_db)):
+    return _to_router_out(_get_scoped_router(db, router_id, user))
 
 
 @router.patch("/{router_id}", response_model=RouterOut)
 def update_router(
     router_id: int,
     router_in: RouterUpdate,
-    _: User = Depends(require_tech_or_admin),
+    user: User = Depends(require_tech_or_admin),
     db: Session = Depends(get_db),
 ):
+    _get_scoped_router(db, router_id, user)
     r = router_service.update_router(db, router_id, router_in)
-    if not r:
-        raise HTTPException(status_code=404, detail="Router not found")
     return _to_router_out(r)
 
 
 @router.delete("/{router_id}", status_code=204)
 def delete_router(
     router_id: int,
-    _: User = Depends(require_admin),
+    user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    if not router_service.delete_router(db, router_id):
-        raise HTTPException(status_code=404, detail="Router not found")
+    _get_scoped_router(db, router_id, user)
+    router_service.delete_router(db, router_id)
 
 
 @router.post("/{router_id}/photo", response_model=RouterOut)
 async def upload_photo(
     router_id: int,
     file: UploadFile = File(...),
-    _: User = Depends(require_tech_or_admin),
+    user: User = Depends(require_tech_or_admin),
     db: Session = Depends(get_db),
 ):
-    r = router_service.get_router(db, router_id)
-    if not r:
-        raise HTTPException(status_code=404, detail="Router not found")
+    _get_scoped_router(db, router_id, user)
 
     ext = os.path.splitext(file.filename)[1].lower() or ".jpg"
     filename = f"{uuid.uuid4().hex}{ext}"
@@ -363,10 +398,8 @@ async def upload_photo(
 
 
 @router.get("/{router_id}/blast-radius", response_model=List[RouterOut])
-def blast_radius(router_id: int, _: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    r = router_service.get_router(db, router_id)
-    if not r:
-        raise HTTPException(status_code=404, detail="Router not found")
+def blast_radius(router_id: int, user: User = Depends(get_active_user), db: Session = Depends(get_db)):
+    _get_scoped_router(db, router_id, user)
     return [_to_router_out(x) for x in router_service.get_blast_radius(db, router_id)]
 
 
@@ -374,21 +407,20 @@ def blast_radius(router_id: int, _: User = Depends(get_current_user), db: Sessio
 def uptime_history(
     router_id: int,
     limit: int = 100,
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_active_user),
     db: Session = Depends(get_db),
 ):
+    _get_scoped_router(db, router_id, user)
     return router_service.get_uptime_events(db, router_id, limit)
 
 
 @router.post("/{router_id}/ping-now")
 async def ping_router_now(
     router_id: int,
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_active_user),
     db: Session = Depends(get_db),
 ):
-    r = router_service.get_router(db, router_id)
-    if not r:
-        raise HTTPException(status_code=404, detail="Router not found")
+    r = _get_scoped_router(db, router_id, user)
     if not r.management_ip:
         raise HTTPException(status_code=400, detail="Router has no management IP configured")
 
@@ -416,9 +448,10 @@ class MaintenanceIn(BaseModel):
 @router.get("/{router_id}/maintenance")
 def list_maintenance_logs(
     router_id: int,
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_active_user),
     db: Session = Depends(get_db),
 ):
+    _get_scoped_router(db, router_id, user)
     logs = (
         db.query(MaintenanceLog)
         .filter(MaintenanceLog.router_id == router_id)
@@ -446,9 +479,7 @@ def add_maintenance_log(
     user: User = Depends(require_tech_or_admin),
     db: Session = Depends(get_db),
 ):
-    r = router_service.get_router(db, router_id)
-    if not r:
-        raise HTTPException(status_code=404, detail="Router not found")
+    _get_scoped_router(db, router_id, user)
     log = MaintenanceLog(
         router_id=router_id,
         author_username=user.username,

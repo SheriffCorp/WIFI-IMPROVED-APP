@@ -4,10 +4,10 @@ from sqlalchemy.orm import Session
 from typing import List, Dict
 
 from app.core.database import get_db
-from app.core.security import require_tech_or_admin, get_current_user
+from app.core.security import require_tech_or_admin, get_active_user
 from app.models.site import Site
 from app.models.router import Router
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.services.mikrotik_parser import parse_arp_table, parse_dhcp_leases, reconcile, to_csv
 from app.services.mikrotik_api_service import fetch_mikrotik_live, fetch_mikrotik_health
 
@@ -43,16 +43,24 @@ def parse_mikrotik_dump(data: DumpInput, _: User = Depends(require_tech_or_admin
     }
 
 
+def _get_scoped_site(db: Session, site_id: int, user: User) -> Site:
+    q = db.query(Site).filter(Site.id == site_id)
+    if user.role != UserRole.SUPER_ADMIN:
+        q = q.filter(Site.organization_id == user.organization_id)
+    site = q.first()
+    if not site:
+        raise HTTPException(status_code=404, detail="Site not found")
+    return site
+
+
 @router.post("/sync/{site_id}")
 def sync_mikrotik_live(
     site_id: int,
-    _: User = Depends(require_tech_or_admin),
+    user: User = Depends(require_tech_or_admin),
     db: Session = Depends(get_db),
 ):
     """Connect directly to a site's MikroTik RouterOS API and pull ARP + DHCP leases."""
-    site = db.query(Site).filter(Site.id == site_id).first()
-    if not site:
-        raise HTTPException(status_code=404, detail="Site not found")
+    site = _get_scoped_site(db, site_id, user)
     if not site.mikrotik_host or not site.mikrotik_user:
         raise HTTPException(
             status_code=400,
@@ -85,13 +93,11 @@ def sync_mikrotik_live(
 def reconcile_ips_to_inventory(
     site_id: int,
     req: ReconcileRequest,
-    _: User = Depends(require_tech_or_admin),
+    user: User = Depends(require_tech_or_admin),
     db: Session = Depends(get_db),
 ):
     """Match MAC addresses from MikroTik against routers in a site and update their management_ip."""
-    site = db.query(Site).filter(Site.id == site_id).first()
-    if not site:
-        raise HTTPException(status_code=404, detail="Site not found")
+    site = _get_scoped_site(db, site_id, user)
 
     mac_to_ip: Dict[str, str] = {r.mac.strip().upper(): r.ip.strip() for r in req.records if r.mac and r.ip}
     routers = db.query(Router).filter(Router.site_id == site_id).all()
@@ -114,13 +120,11 @@ def reconcile_ips_to_inventory(
 @router.get("/health/{site_id}")
 def get_mikrotik_health(
     site_id: int,
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_active_user),
     db: Session = Depends(get_db),
 ):
     """Fetch live CPU, memory, uptime, and active hotspot users from a site's MikroTik."""
-    site = db.query(Site).filter(Site.id == site_id).first()
-    if not site:
-        raise HTTPException(status_code=404, detail="Site not found")
+    site = _get_scoped_site(db, site_id, user)
     if not site.mikrotik_host or not site.mikrotik_user:
         raise HTTPException(status_code=400, detail="MikroTik API credentials not configured for this site.")
     try:

@@ -77,6 +77,46 @@ async def send_email(subject: str, body: str, s: AppSettings | None = None) -> b
     return await asyncio.to_thread(_send_email_sync, s, subject, body)
 
 
+async def send_platform_email(to_email: str, subject: str, body: str) -> bool:
+    """Send transactional email (verification / password reset) using platform SMTP or fallback AppSettings."""
+    host = env_settings.SMTP_HOST
+    port = env_settings.SMTP_PORT or 587
+    user = env_settings.SMTP_USER
+    password = env_settings.SMTP_PASSWORD
+
+    if not (host and user and password):
+        s = _load_settings()
+        if s and s.smtp_host and s.smtp_user and s.smtp_password:
+            host, port, user, password = s.smtp_host, s.smtp_port or 587, s.smtp_user, s.smtp_password
+
+    if not (host and user and password and to_email):
+        logger.warning("Platform SMTP not configured; skipping email to %s", to_email)
+        return False
+
+    def _send():
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = user
+        msg["To"] = to_email
+        msg.set_content(body)
+        try:
+            if port == 465:
+                with smtplib.SMTP_SSL(host, port, timeout=10) as srv:
+                    srv.login(user, password)
+                    srv.send_message(msg)
+            else:
+                with smtplib.SMTP(host, port, timeout=10) as srv:
+                    srv.starttls()
+                    srv.login(user, password)
+                    srv.send_message(msg)
+            return True
+        except Exception as e:
+            logger.warning("Platform email failed: %s", e)
+            return False
+
+    return await asyncio.to_thread(_send)
+
+
 async def send_sms(text: str, s: AppSettings | None = None) -> bool:
     s = s or _load_settings()
     if not (s and s.sms_provider and s.sms_username and s.sms_api_key and s.alert_phones):

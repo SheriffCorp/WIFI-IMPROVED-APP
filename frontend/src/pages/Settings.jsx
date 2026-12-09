@@ -80,7 +80,7 @@ export default function Settings() {
     settingsApi.get().then(applyResponse).catch(() => {})
   }, [])
 
-  if (user?.role !== 'ADMIN') {
+  if (user?.role !== 'ADMIN' && user?.role !== 'SUPER_ADMIN') {
     return <div className="p-6 text-slate-400">Admin access required to manage system settings.</div>
   }
 

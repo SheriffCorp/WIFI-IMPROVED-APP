@@ -50,7 +50,7 @@ export default function Users() {
     load()
   }
 
-  if (me?.role !== 'ADMIN') {
+  if (me?.role !== 'ADMIN' && me?.role !== 'SUPER_ADMIN') {
     return (
       <div className="p-6 text-slate-400">
         Admin access required to manage users.

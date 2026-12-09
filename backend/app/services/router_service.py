@@ -1,6 +1,7 @@
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.models.router import Router, RouterStatus, UptimeEvent
+from app.models.site import Site
 from app.schemas.router import RouterCreate, RouterUpdate, StatsOut
 from typing import List, Optional
 
@@ -22,8 +23,11 @@ def get_routers(
     power_source: Optional[str] = None,
     status: Optional[str] = None,
     search: Optional[str] = None,
+    organization_id: Optional[int] = None,
 ) -> List[Router]:
     q = db.query(Router)
+    if organization_id is not None:
+        q = q.join(Site, Router.site_id == Site.id).filter(Site.organization_id == organization_id)
     if site_id is not None:
         q = q.filter(Router.site_id == site_id)
     if building:
@@ -80,8 +84,10 @@ def set_router_photo(db: Session, router_id: int, photo_url: str) -> Optional[Ro
     return db_router
 
 
-def get_stats(db: Session, site_id: Optional[int] = None) -> StatsOut:
+def get_stats(db: Session, site_id: Optional[int] = None, organization_id: Optional[int] = None) -> StatsOut:
     q = db.query(Router)
+    if organization_id is not None:
+        q = q.join(Site, Router.site_id == Site.id).filter(Site.organization_id == organization_id)
     if site_id is not None:
         q = q.filter(Router.site_id == site_id)
 
@@ -124,8 +130,10 @@ def get_blast_radius(db: Session, router_id: int) -> List[Router]:
     return affected
 
 
-def get_geojson(db: Session, site_id: Optional[int] = None) -> dict:
+def get_geojson(db: Session, site_id: Optional[int] = None, organization_id: Optional[int] = None) -> dict:
     q = db.query(Router).filter(Router.gps_lat != None, Router.gps_lon != None)
+    if organization_id is not None:
+        q = q.join(Site, Router.site_id == Site.id).filter(Site.organization_id == organization_id)
     if site_id is not None:
         q = q.filter(Router.site_id == site_id)
     routers = q.all()

@@ -4,7 +4,8 @@ from datetime import datetime
 from enum import Enum
 
 
-class UserRole(str, Enum):
+class UserRole(str, enum.Enum):
+    SUPER_ADMIN = "SUPER_ADMIN"
     ADMIN = "ADMIN"
     TECHNICIAN = "TECHNICIAN"
     VIEWER = "VIEWER"
@@ -15,6 +16,27 @@ class LoginIn(BaseModel):
     password: str
 
 
+class RegisterIn(BaseModel):
+    company_name: str
+    username: str
+    email: str
+    phone: Optional[str] = None
+    password: str
+
+
+class ResendVerificationIn(BaseModel):
+    email: str
+
+
+class ForgotPasswordIn(BaseModel):
+    email: str
+
+
+class ResetPasswordIn(BaseModel):
+    token: str
+    new_password: str
+
+
 class ChangePasswordIn(BaseModel):
     current_password: str
     new_password: str
@@ -22,6 +44,8 @@ class ChangePasswordIn(BaseModel):
 
 class UserCreate(BaseModel):
     username: str
+    email: Optional[str] = None
+    phone: Optional[str] = None
     full_name: Optional[str] = None
     password: str
     role: UserRole = UserRole.TECHNICIAN
@@ -29,17 +53,38 @@ class UserCreate(BaseModel):
 
 class UserUpdate(BaseModel):
     full_name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
     password: Optional[str] = None
     role: Optional[UserRole] = None
     is_active: Optional[bool] = None
 
 
+class OrganizationSummary(BaseModel):
+    id: int
+    name: str
+    slug: str
+    plan: str
+    status: str
+    max_sites: int
+    max_routers: int
+    expires_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
 class UserOut(BaseModel):
     id: int
+    organization_id: Optional[int] = None
     username: str
+    email: Optional[str] = None
+    phone: Optional[str] = None
     full_name: Optional[str] = None
     role: UserRole
     is_active: bool
+    email_verified: bool
+    organization: Optional[OrganizationSummary] = None
     created_at: Optional[datetime] = None
 
     class Config:

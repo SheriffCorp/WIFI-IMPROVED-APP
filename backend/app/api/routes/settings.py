@@ -3,9 +3,9 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.config import settings as env_settings
-from app.core.security import require_admin
+from app.core.security import get_current_user, require_admin
 from app.models.settings import AppSettings
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.schemas.settings import PublicBrandOut, AppSettingsOut, AppSettingsUpdate
 from app.services.notifications import (
     send_telegram, send_email, send_sms, send_whatsapp, send_webhook
@@ -16,10 +16,23 @@ router = APIRouter(prefix="/settings", tags=["settings"])
 SECRET_FIELDS = ("telegram_bot_token", "smtp_password", "sms_api_key", "whatsapp_token")
 
 
-def _get_or_create_settings(db: Session) -> AppSettings:
-    s = db.query(AppSettings).filter(AppSettings.id == 1).first()
+def _get_or_create_settings(db: Session, organization_id: int | None = None) -> AppSettings:
+    if organization_id is not None:
+        s = db.query(AppSettings).filter(AppSettings.organization_id == organization_id).first()
+        if not s:
+            s = AppSettings(
+                organization_id=organization_id,
+                brand_name="Wi-Fi Network Manager",
+                ping_interval_seconds=env_settings.PING_INTERVAL_SECONDS,
+            )
+            db.add(s)
+            db.commit()
+            db.refresh(s)
+        return s
+
+    s = db.query(AppSettings).filter(AppSettings.organization_id == None).first() or db.query(AppSettings).first()
     if not s:
-        s = AppSettings(id=1, brand_name="Wi-Fi Network Manager", ping_interval_seconds=env_settings.PING_INTERVAL_SECONDS)
+        s = AppSettings(brand_name="Wi-Fi Network Manager", ping_interval_seconds=env_settings.PING_INTERVAL_SECONDS)
         db.add(s)
         db.commit()
         db.refresh(s)
@@ -57,22 +70,31 @@ def _to_out(s: AppSettings) -> AppSettingsOut:
 
 @router.get("/public", response_model=PublicBrandOut)
 def get_public_brand(db: Session = Depends(get_db)):
-    s = _get_or_create_settings(db)
+    s = _get_or_create_settings(db, organization_id=None)
+    return PublicBrandOut(brand_name=s.brand_name, support_phone=s.support_phone, support_email=s.support_email)
+
+
+@router.get("/my-brand", response_model=PublicBrandOut)
+def get_my_brand(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    org_id = None if user.role == UserRole.SUPER_ADMIN else user.organization_id
+    s = _get_or_create_settings(db, organization_id=org_id)
     return PublicBrandOut(brand_name=s.brand_name, support_phone=s.support_phone, support_email=s.support_email)
 
 
 @router.get("/", response_model=AppSettingsOut)
-def get_settings(_: User = Depends(require_admin), db: Session = Depends(get_db)):
-    return _to_out(_get_or_create_settings(db))
+def get_settings(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    org_id = None if admin.role == UserRole.SUPER_ADMIN else admin.organization_id
+    return _to_out(_get_or_create_settings(db, organization_id=org_id))
 
 
 @router.patch("/", response_model=AppSettingsOut)
 def update_settings(
     data: AppSettingsUpdate,
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    s = _get_or_create_settings(db)
+    org_id = None if admin.role == UserRole.SUPER_ADMIN else admin.organization_id
+    s = _get_or_create_settings(db, organization_id=org_id)
     payload = data.model_dump(exclude_unset=True)
     for sf in SECRET_FIELDS:
         if payload.get(sf) == "":
@@ -85,18 +107,19 @@ def update_settings(
 
 
 @router.post("/test-telegram")
-async def test_telegram(_: User = Depends(require_admin), db: Session = Depends(get_db)):
-    return await test_channel("telegram", _, db)
+async def test_telegram(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    return await test_channel("telegram", admin, db)
 
 
 @router.post("/test-channel/{channel}")
-async def test_channel(channel: str, _: User = Depends(require_admin), db: Session = Depends(get_db)):
-    s = _get_or_create_settings(db)
+async def test_channel(channel: str, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    org_id = None if admin.role == UserRole.SUPER_ADMIN else admin.organization_id
+    s = _get_or_create_settings(db, organization_id=org_id)
     subject = f"✅ {s.brand_name} — Test Alert"
     text = f"This is a test notification from {s.brand_name}."
 
     if channel == "telegram":
-        ok = await send_telegram(f"✅ <b>{s.brand_name}</b> — Telegram alert test successful!")
+        ok = await send_telegram(f"✅ <b>{s.brand_name}</b> — Telegram alert test successful!", token=s.telegram_bot_token, chat_id=s.telegram_chat_id)
     elif channel == "email":
         ok = await send_email(subject, text, s=s)
     elif channel == "sms":

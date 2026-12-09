@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, Text, DateTime
+from sqlalchemy import Column, Integer, String, Float, Text, DateTime, ForeignKey, UniqueConstraint
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.core.database import Base
@@ -6,17 +6,23 @@ from app.core.database import Base
 
 class Site(Base):
     __tablename__ = "sites"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "name", name="uq_org_site_name"),
+        UniqueConstraint("organization_id", "code", name="uq_org_site_code"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(120), unique=True, nullable=False, index=True)
-    code = Column(String(16), unique=True, nullable=False, index=True)
+    organization_id = Column(Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True, index=True)
+    organization = relationship("Organization", back_populates="sites")
+
+    name = Column(String(120), nullable=False, index=True)
+    code = Column(String(16), nullable=False, index=True)
     location = Column(String(200), nullable=True)
     uplink_provider = Column(String(100), nullable=True)
     uplink_mbps = Column(Integer, nullable=True)
     default_lat = Column(Float, nullable=True)
     default_lon = Column(Float, nullable=True)
 
-    # Optional MikroTik RouterOS API credentials per site
     mikrotik_host = Column(String(100), nullable=True)
     mikrotik_port = Column(Integer, nullable=True, default=8728)
     mikrotik_user = Column(String(64), nullable=True)

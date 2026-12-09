@@ -13,7 +13,7 @@ const EMPTY = {
 export default function Sites() {
   const { sites, fetchSites, addSite, updateSite, deleteSite, setActiveSite, activeSiteId } = useRouterStore()
   const { user } = useAuthStore()
-  const isAdmin = user?.role === 'ADMIN'
+  const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN'
 
   const [showForm, setShowForm] = useState(false)
   const [editing, setEditing] = useState(null)

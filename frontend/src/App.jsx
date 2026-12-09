@@ -1,7 +1,7 @@
-import { Routes, Route, NavLink } from 'react-router-dom'
+import { Routes, Route, NavLink, Navigate } from 'react-router-dom'
 import {
-  Wifi, LayoutDashboard, Map, Radio, Wrench, Globe,
-  Users as UsersIcon, LogOut, Key, Menu, X, GitBranch, FileBarChart, Sliders
+  Wifi, LayoutDashboard, Map, Radio, Wrench, Globe, Crown,
+  Users as UsersIcon, LogOut, Key, Menu, X, GitBranch, FileBarChart, Sliders, AlertTriangle
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useRouterStore } from './store/routerStore'
@@ -15,6 +15,11 @@ import MikroTik from './pages/MikroTik'
 import Sites from './pages/Sites'
 import Users from './pages/Users'
 import Login from './pages/Login'
+import Register from './pages/Register'
+import VerifyEmail from './pages/VerifyEmail'
+import ForgotPassword from './pages/ForgotPassword'
+import ResetPassword from './pages/ResetPassword'
+import SuperAdmin from './pages/SuperAdmin'
 import RouterDetail from './pages/RouterDetail'
 import Topology from './pages/Topology'
 import Reports from './pages/Reports'
@@ -26,27 +31,32 @@ export default function App() {
   const [pwForm, setPwForm] = useState({ current: '', next: '' })
   const [pwMsg, setPwMsg] = useState(null)
   const [brandName, setBrandName] = useState('Wi-Fi Manager')
+  const [subExpiredMsg, setSubExpiredMsg] = useState(null)
   const { sites, activeSiteId, setActiveSite, fetchSites } = useRouterStore()
   const { token, user, logout, refreshMe } = useAuthStore()
 
   const loadBrand = () => {
-    settingsApi.getPublic().then(d => {
+    const fn = token ? settingsApi.getMyBrand : settingsApi.getPublic
+    fn().then(d => {
       if (d?.brand_name) setBrandName(d.brand_name)
-    }).catch(() => {})
+    }).catch(() => { })
   }
 
   useEffect(() => {
-    loadBrand()
-    const onLogout = () => logout()
+    const onLogout = () => { setSubExpiredMsg(null); logout() }
+    const onExpired = (e) => setSubExpiredMsg(e.detail || 'Subscription expired. Contact support to renew.')
     window.addEventListener('auth-logout', onLogout)
+    window.addEventListener('subscription-expired', onExpired)
     window.addEventListener('brand-updated', loadBrand)
     return () => {
       window.removeEventListener('auth-logout', onLogout)
+      window.removeEventListener('subscription-expired', onExpired)
       window.removeEventListener('brand-updated', loadBrand)
     }
-  }, [])
+  }, [token])
 
   useEffect(() => {
+    loadBrand()
     if (token) {
       refreshMe()
       fetchSites()
@@ -66,20 +76,46 @@ export default function App() {
   }
 
   if (!token) {
-    return <Login />
+    return (
+      <Routes>
+        <Route path="/register" element={<Register />} />
+        <Route path="/verify-email" element={<VerifyEmail />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/login" element={<Login />} />
+        <Route path="*" element={<Login />} />
+      </Routes>
+    )
   }
 
+  if (subExpiredMsg && user?.role !== 'SUPER_ADMIN') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-950 p-4">
+        <div className="card max-w-md w-full p-6 text-center space-y-4 border-amber-700/60">
+          <AlertTriangle size={36} className="mx-auto text-amber-400" />
+          <h1 className="text-lg font-bold">Subscription Inactive</h1>
+          <p className="text-sm text-slate-300">{subExpiredMsg}</p>
+          <button onClick={() => { setSubExpiredMsg(null); logout() }} className="btn-secondary text-xs">
+            Sign Out
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN'
   const navItems = [
-    { to: '/',          label: 'Dashboard', icon: LayoutDashboard },
-    { to: '/sites',     label: 'Sites',     icon: Globe },
+    ...(user?.role === 'SUPER_ADMIN' ? [{ to: '/admin', label: 'Super-Admin', icon: Crown }] : []),
+    { to: '/', label: 'Dashboard', icon: LayoutDashboard },
+    { to: '/sites', label: 'Sites', icon: Globe },
     { to: '/inventory', label: 'Inventory', icon: Wifi },
-    { to: '/topology',  label: 'Topology',  icon: GitBranch },
-    { to: '/map',       label: 'Map',       icon: Map },
-    { to: '/monitor',   label: 'Monitor',   icon: Radio },
-    { to: '/reports',   label: 'Reports',   icon: FileBarChart },
+    { to: '/topology', label: 'Topology', icon: GitBranch },
+    { to: '/map', label: 'Map', icon: Map },
+    { to: '/monitor', label: 'Monitor', icon: Radio },
+    { to: '/reports', label: 'Reports', icon: FileBarChart },
     ...(user?.role !== 'VIEWER' ? [{ to: '/mikrotik', label: 'MikroTik', icon: Wrench }] : []),
-    ...(user?.role === 'ADMIN' ? [
-      { to: '/users',    label: 'Users',    icon: UsersIcon },
+    ...(isAdmin ? [
+      { to: '/users', label: 'Users', icon: UsersIcon },
       { to: '/settings', label: 'Settings', icon: Sliders },
     ] : []),
   ]
@@ -97,7 +133,9 @@ export default function App() {
           <div className="bg-sky-600 p-2 rounded-lg shrink-0"><Wifi size={18} /></div>
           <div className="min-w-0">
             <div className="text-sm font-bold leading-tight truncate">{brandName}</div>
-            <div className="text-[10px] text-slate-500">Multi-Site Network Ops</div>
+            <div className="text-[10px] text-slate-500">
+              {user?.organization ? `${user.organization.plan} Plan` : 'Multi-Site Ops'}
+            </div>
           </div>
           <button className="ml-auto md:hidden" onClick={() => setSidebarOpen(false)}>
             <X size={18} className="text-slate-400" />
@@ -128,8 +166,8 @@ export default function App() {
               className={({ isActive }) =>
                 `flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors
                  ${isActive
-                   ? 'bg-sky-600/20 text-sky-400 ring-1 ring-sky-500/30'
-                   : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'}`
+                  ? 'bg-sky-600/20 text-sky-400 ring-1 ring-sky-500/30'
+                  : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'}`
               }>
               <Icon size={16} />
               {label}
@@ -167,17 +205,19 @@ export default function App() {
 
         <main className="flex-1 overflow-y-auto">
           <Routes>
-            <Route path="/"            element={<Dashboard />} />
-            <Route path="/sites"       element={<Sites />} />
-            <Route path="/inventory"   element={<Inventory />} />
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/admin" element={<SuperAdmin />} />
+            <Route path="/sites" element={<Sites />} />
+            <Route path="/inventory" element={<Inventory />} />
             <Route path="/routers/:id" element={<RouterDetail />} />
-            <Route path="/topology"    element={<Topology />} />
-            <Route path="/map"         element={<MapView />} />
-            <Route path="/monitor"     element={<Monitor />} />
-            <Route path="/reports"     element={<Reports />} />
-            <Route path="/mikrotik"    element={<MikroTik />} />
-            <Route path="/users"       element={<Users />} />
-            <Route path="/settings"    element={<Settings />} />
+            <Route path="/topology" element={<Topology />} />
+            <Route path="/map" element={<MapView />} />
+            <Route path="/monitor" element={<Monitor />} />
+            <Route path="/reports" element={<Reports />} />
+            <Route path="/mikrotik" element={<MikroTik />} />
+            <Route path="/users" element={<Users />} />
+            <Route path="/settings" element={<Settings />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>
       </div>

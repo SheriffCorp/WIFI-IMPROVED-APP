@@ -18,12 +18,20 @@ api.interceptors.response.use(
       localStorage.removeItem('wifi_user')
       window.dispatchEvent(new Event('auth-logout'))
     }
+    if (err.response?.status === 402) {
+      window.dispatchEvent(new CustomEvent('subscription-expired', { detail: err.response?.data?.detail }))
+    }
     return Promise.reject(err)
   }
 )
 
 export const authApi = {
   login: (username, password) => api.post('/auth/login', { username, password }).then(r => r.data),
+  register: (data) => api.post('/auth/register', data).then(r => r.data),
+  verifyEmail: (token) => api.get('/auth/verify-email', { params: { token } }).then(r => r.data),
+  resendVerification: (email) => api.post('/auth/resend-verification', { email }).then(r => r.data),
+  forgotPassword: (email) => api.post('/auth/forgot-password', { email }).then(r => r.data),
+  resetPassword: (token, new_password) => api.post('/auth/reset-password', { token, new_password }).then(r => r.data),
   me: () => api.get('/auth/me').then(r => r.data),
   changePassword: (current_password, new_password) =>
     api.post('/auth/change-password', { current_password, new_password }).then(r => r.data),
@@ -31,6 +39,14 @@ export const authApi = {
   createUser: (data) => api.post('/auth/users', data).then(r => r.data),
   updateUser: (id, data) => api.patch(`/auth/users/${id}`, data).then(r => r.data),
   deleteUser: (id) => api.delete(`/auth/users/${id}`),
+}
+
+export const adminApi = {
+  overview: () => api.get('/admin/overview').then(r => r.data),
+  tenants: () => api.get('/admin/tenants').then(r => r.data),
+  renewTenant: (orgId, data) => api.post(`/admin/tenants/${orgId}/renew`, data).then(r => r.data),
+  updateTenant: (orgId, data) => api.patch(`/admin/tenants/${orgId}`, data).then(r => r.data),
+  payments: () => api.get('/admin/payments').then(r => r.data),
 }
 
 export const siteApi = {
@@ -43,6 +59,7 @@ export const siteApi = {
 
 export const settingsApi = {
   getPublic: () => api.get('/settings/public').then(r => r.data),
+  getMyBrand: () => api.get('/settings/my-brand').then(r => r.data),
   get: () => api.get('/settings/').then(r => r.data),
   update: (data) => api.patch('/settings/', data).then(r => r.data),
   testTelegram: () => api.post('/settings/test-telegram').then(r => r.data),

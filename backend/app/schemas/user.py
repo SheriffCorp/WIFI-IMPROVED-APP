@@ -28,6 +28,11 @@ class ResendVerificationIn(BaseModel):
     email: str
 
 
+class VerifyOtpIn(BaseModel):
+    email: str
+    otp: str
+
+
 class ForgotPasswordIn(BaseModel):
     email: str
 

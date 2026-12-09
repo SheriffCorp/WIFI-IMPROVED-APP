@@ -43,9 +43,12 @@ export default function Login() {
           <div className="text-xs text-red-400 bg-red-950/40 border border-red-800 rounded-lg p-2.5 space-y-1.5">
             <div>{error}</div>
             {error.toLowerCase().includes('verified') && (
-              <button type="button" onClick={handleResend} className="text-sky-400 underline">
-                Resend verification email
-              </button>
+              <div className="flex gap-3">
+                <Link to="/verify-email" className="text-sky-400 underline">Enter 6-digit OTP</Link>
+                <button type="button" onClick={handleResend} className="text-sky-400 underline">
+                  Resend code
+                </button>
+              </div>
             )}
           </div>
         )}

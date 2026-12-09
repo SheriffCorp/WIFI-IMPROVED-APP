@@ -77,15 +77,57 @@ async def send_email(subject: str, body: str, s: AppSettings | None = None) -> b
     return await asyncio.to_thread(_send_email_sync, s, subject, body)
 
 
-async def send_platform_email(to_email: str, subject: str, body: str) -> bool:
+def build_otp_email_html(brand_name: str, recipient_name: str, otp_code: str, purpose: str = "Verify Your Email") -> str:
+    return f"""<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:0;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="padding:32px 16px;">
+    <tr><td align="center">
+      <table width="100%" style="max-width:520px;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e2e8f0;">
+        <tr>
+          <td style="background:#0f172a;padding:24px 28px;color:#ffffff;">
+            <div style="font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#38bdf8;font-weight:bold;">{brand_name}</div>
+            <div style="font-size:20px;font-weight:bold;margin-top:4px;">{purpose}</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:28px;">
+            <p style="margin:0 0 14px;font-size:15px;">Hi <strong>{recipient_name}</strong>,</p>
+            <p style="margin:0 0 20px;font-size:14px;line-height:1.5;color:#475569;">
+              Use the 6-digit verification code below to activate your account and start your 14-day free trial:
+            </p>
+            <div style="background:#f0f9ff;border:2px dashed #0ea5e9;border-radius:10px;padding:18px;text-align:center;margin:0 0 20px;">
+              <span style="font-size:32px;font-weight:bold;letter-spacing:8px;color:#0369a1;font-family:monospace;">{otp_code}</span>
+            </div>
+            <p style="margin:0 0 8px;font-size:12px;color:#64748b;">
+              This code expires in <strong>15 minutes</strong>. If you did not create an account, you can safely ignore this email.
+            </p>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#f8fafc;padding:16px 28px;font-size:11px;color:#94a3b8;border-top:1px solid #e2e8f0;">
+            Sent by {brand_name} · Multi-Site Wi-Fi Network Operations
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>"""
+
+
+async def send_platform_email(to_email: str, subject: str, body: str, html_body: str | None = None) -> bool:
     """Send transactional email via Resend HTTPS API (if RESEND_API_KEY set) or SMTP fallback."""
     if env_settings.RESEND_API_KEY and to_email:
         sender = env_settings.FROM_EMAIL or "Wi-Fi Manager <onboarding@resend.dev>"
+        payload = {"from": sender, "to": [to_email], "subject": subject, "text": body}
+        if html_body:
+            payload["html"] = html_body
         async with httpx.AsyncClient(timeout=10) as client:
             try:
                 resp = await client.post(
                     "https://api.resend.com/emails",
-                    json={"from": sender, "to": [to_email], "subject": subject, "text": body},
+                    json=payload,
                     headers={"Authorization": f"Bearer {env_settings.RESEND_API_KEY}"},
                 )
                 if resp.status_code in (200, 201):
@@ -105,7 +147,7 @@ async def send_platform_email(to_email: str, subject: str, body: str) -> bool:
             host, port, user, password = s.smtp_host, s.smtp_port or 587, s.smtp_user, s.smtp_password
 
     if not (host and user and password and to_email):
-        logger.warning("Platform SMTP not configured; skipping email to %s", to_email)
+        logger.warning("Platform email not configured; skipping email to %s", to_email)
         return False
 
     def _send():
@@ -114,6 +156,8 @@ async def send_platform_email(to_email: str, subject: str, body: str) -> bool:
         msg["From"] = user
         msg["To"] = to_email
         msg.set_content(body)
+        if html_body:
+            msg.add_alternative(html_body, subtype="html")
         try:
             if port == 465:
                 with smtplib.SMTP_SSL(host, port, timeout=10) as srv:

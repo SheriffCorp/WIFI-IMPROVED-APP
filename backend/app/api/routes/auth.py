@@ -16,9 +16,9 @@ from app.models.organization import Organization, PlanTier, OrgStatus, PLAN_LIMI
 from app.models.settings import AppSettings
 from app.schemas.user import (
     LoginIn, TokenOut, UserOut, UserCreate, UserUpdate, ChangePasswordIn,
-    RegisterIn, ResendVerificationIn, ForgotPasswordIn, ResetPasswordIn
+    RegisterIn, ResendVerificationIn, VerifyOtpIn, ForgotPasswordIn, ResetPasswordIn
 )
-from app.services.notifications import send_platform_email
+from app.services.notifications import send_platform_email, build_otp_email_html
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -73,7 +73,7 @@ async def register(data: RegisterIn, request: Request, db: Session = Depends(get
         ping_interval_seconds=env_settings.PING_INTERVAL_SECONDS,
     ))
 
-    token = secrets.token_urlsafe(32)
+    otp = f"{secrets.randbelow(1000000):06d}"
     user = User(
         organization_id=org.id,
         username=data.username.strip(),
@@ -84,38 +84,59 @@ async def register(data: RegisterIn, request: Request, db: Session = Depends(get
         role=UserRole.ADMIN,
         is_active=True,
         email_verified=False,
-        verification_token=token,
-        token_expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+        verification_token=otp,
+        token_expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
     )
     db.add(user)
     db.commit()
 
-    verify_link = f"{_base_url(request)}/verify-email?token={token}"
+    html_body = build_otp_email_html("Wi-Fi Network Manager", org.name, otp, "Verify Your Email")
     email_sent = await send_platform_email(
         user.email,
-        f"Verify your {data.company_name} account",
+        f"{otp} is your {data.company_name} verification code",
         f"Welcome to Wi-Fi Network Manager!\n\n"
-        f"Your 14-day free trial for '{org.name}' is ready.\n"
-        f"Click the link below to verify your email address:\n\n{verify_link}\n\n"
-        f"This link expires in 24 hours.",
+        f"Your 6-digit verification code for '{org.name}' is: {otp}\n\n"
+        f"This code expires in 15 minutes.",
+        html_body=html_body,
     )
 
     return {
-        "message": "Account created! Check your email to verify your account." if email_sent else "Account created! Email server is not configured — contact the administrator to activate your email.",
+        "message": "Account created! Enter the 6-digit code sent to your email." if email_sent else "Account created! Email server is not configured — contact the administrator to activate your email.",
         "email_sent": email_sent,
         "email": user.email,
     }
+
+
+@router.post("/verify-otp")
+def verify_otp(data: VerifyOtpIn, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.email == data.email.strip().lower()).first()
+    if not user:
+        raise HTTPException(status_code=400, detail="No account found for that email")
+    if user.email_verified:
+        return {"message": "Email is already verified! You can sign in."}
+    if not user.verification_token or user.verification_token != data.otp.strip():
+        raise HTTPException(status_code=400, detail="Invalid 6-digit verification code")
+    if user.token_expires_at:
+        exp = user.token_expires_at if user.token_expires_at.tzinfo else user.token_expires_at.replace(tzinfo=timezone.utc)
+        if exp < datetime.now(timezone.utc):
+            raise HTTPException(status_code=400, detail="Verification code has expired. Click Resend OTP.")
+
+    user.email_verified = True
+    user.verification_token = None
+    user.token_expires_at = None
+    db.commit()
+    return {"message": "Email verified successfully! You can now sign in."}
 
 
 @router.get("/verify-email")
 def verify_email(token: str, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.verification_token == token).first()
     if not user:
-        raise HTTPException(status_code=400, detail="Invalid or already used verification token")
+        raise HTTPException(status_code=400, detail="Invalid or already used verification code")
     if user.token_expires_at:
         exp = user.token_expires_at if user.token_expires_at.tzinfo else user.token_expires_at.replace(tzinfo=timezone.utc)
         if exp < datetime.now(timezone.utc):
-            raise HTTPException(status_code=400, detail="Verification link has expired. Request a new one.")
+            raise HTTPException(status_code=400, detail="Verification code has expired. Request a new one.")
 
     user.email_verified = True
     user.verification_token = None
@@ -128,22 +149,24 @@ def verify_email(token: str, db: Session = Depends(get_db)):
 async def resend_verification(data: ResendVerificationIn, request: Request, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == data.email.strip().lower()).first()
     if not user:
-        return {"message": "If an account exists for that email, a verification link has been sent."}
+        return {"message": "If an account exists for that email, a new 6-digit code has been sent."}
     if user.email_verified:
         return {"message": "This email is already verified. You can sign in."}
 
-    token = secrets.token_urlsafe(32)
-    user.verification_token = token
-    user.token_expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
+    otp = f"{secrets.randbelow(1000000):06d}"
+    user.verification_token = otp
+    user.token_expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
     db.commit()
 
-    verify_link = f"{_base_url(request)}/verify-email?token={token}"
+    org_name = user.organization.name if user.organization else user.username
+    html_body = build_otp_email_html("Wi-Fi Network Manager", org_name, otp, "Your New Verification Code")
     await send_platform_email(
         user.email,
-        "Verify your Wi-Fi Network Manager account",
-        f"Click the link below to verify your email:\n\n{verify_link}\n\nThis link expires in 24 hours.",
+        f"{otp} is your Wi-Fi Network Manager verification code",
+        f"Your new 6-digit verification code is: {otp}\n\nThis code expires in 15 minutes.",
+        html_body=html_body,
     )
-    return {"message": "Verification email sent."}
+    return {"message": "A new 6-digit verification code has been sent to your email."}
 
 
 @router.post("/forgot-password")

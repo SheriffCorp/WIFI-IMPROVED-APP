@@ -103,6 +103,13 @@ def _ensure_schema_migrations():
             }.items():
                 if col not in st_cols:
                     conn.execute(text(ddl))
+            if is_pg:
+                try:
+                    conn.execute(text("CREATE SEQUENCE IF NOT EXISTS app_settings_id_seq"))
+                    conn.execute(text("ALTER TABLE app_settings ALTER COLUMN id SET DEFAULT nextval('app_settings_id_seq')"))
+                    conn.execute(text("SELECT setval('app_settings_id_seq', COALESCE((SELECT MAX(id) FROM app_settings), 0) + 1, false)"))
+                except Exception:
+                    conn.rollback()
         conn.commit()
 
 

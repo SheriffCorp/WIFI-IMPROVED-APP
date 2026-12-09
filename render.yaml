@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: wifi-network-manager
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: PING_INTERVAL_SECONDS
+        value: "60"
+      - key: CORS_ORIGINS
+        value: '["https://wifi-network-manager.onrender.com"]'

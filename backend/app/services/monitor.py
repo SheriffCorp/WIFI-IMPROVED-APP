@@ -116,10 +116,12 @@ async def poll_all_routers():
             ts = now.strftime("%Y-%m-%d %H:%M:%S UTC")
             plain += f"Time: {ts}"
             html += f"⏱ {ts}"
-            asyncio.create_task(dispatch_alert(subject, plain, html))
+            org_id = router.site.organization_id if router.site else None
+            asyncio.create_task(dispatch_alert(subject, plain, html, organization_id=org_id))
 
         for rid, router in newly_online.items():
             site_label = router.site.name if router.site else "Unknown Site"
+            org_id = router.site.organization_id if router.site else None
             subject = f"🟢 [{site_label}] {router.router_name} ({router.tag_id}) BACK ONLINE"
             ts = now.strftime("%Y-%m-%d %H:%M:%S UTC")
             plain = f"Location: {router.building or 'Unknown'} · {router.floor_or_pole or ''}\nIP: {router.management_ip}\nTime: {ts}"
@@ -129,7 +131,7 @@ async def poll_all_routers():
                 f"🌐 IP: <code>{router.management_ip}</code>\n"
                 f"⏱ {ts}"
             )
-            asyncio.create_task(dispatch_alert(subject, plain, html))
+            asyncio.create_task(dispatch_alert(subject, plain, html, organization_id=org_id))
 
         logger.info("Poll complete.")
     except Exception as e:

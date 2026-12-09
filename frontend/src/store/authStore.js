@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { authApi } from '../services/api'
+import { useRouterStore } from './routerStore'
 
 const savedUser = (() => {
   try {
@@ -32,6 +33,7 @@ export const useAuthStore = create((set) => ({
   logout: () => {
     localStorage.removeItem('wifi_token')
     localStorage.removeItem('wifi_user')
+    useRouterStore.getState().reset()
     set({ token: null, user: null })
   },
 

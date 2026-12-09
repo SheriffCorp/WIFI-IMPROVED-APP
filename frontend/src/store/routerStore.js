@@ -90,4 +90,14 @@ export const useRouterStore = create((set, get) => ({
     set(s => ({ routers: s.routers.filter(x => x.id !== id) }))
     get().fetchSites()
   },
+
+  reset: () => set({
+    sites: [],
+    activeSiteId: null,
+    routers: [],
+    stats: null,
+    loading: false,
+    error: null,
+    filters: { search: '', building: '', power_source: '', status: '' },
+  }),
 }))

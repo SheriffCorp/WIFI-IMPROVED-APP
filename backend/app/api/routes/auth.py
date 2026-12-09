@@ -178,10 +178,20 @@ async def forgot_password(data: ForgotPasswordIn, request: Request, db: Session 
         user.token_expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
         db.commit()
         reset_link = f"{_base_url(request)}/reset-password?token={token}"
+        html_body = (
+            f'<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">'
+            f'<div style="background:#0f172a;color:#fff;padding:20px 24px;"><strong>Wi-Fi Network Manager</strong><div style="font-size:18px;margin-top:4px;">Reset Your Password</div></div>'
+            f'<div style="padding:24px;color:#334155;font-size:14px;">'
+            f'<p>Hi <strong>{user.username}</strong>,</p>'
+            f'<p>Click the button below to set a new password (valid for 1 hour):</p>'
+            f'<p style="text-align:center;margin:24px 0;"><a href="{reset_link}" style="background:#0ea5e9;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold;">Reset Password</a></p>'
+            f'<p style="font-size:12px;color:#64748b;">Or copy this link: {reset_link}</p></div></div>'
+        )
         await send_platform_email(
             user.email,
             "Reset your Wi-Fi Network Manager password",
             f"Click the link below to reset your password:\n\n{reset_link}\n\nThis link expires in 1 hour.",
+            html_body=html_body,
         )
     return {"message": "If an account exists for that email, a password reset link has been sent."}
 

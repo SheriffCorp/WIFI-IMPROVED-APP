@@ -312,6 +312,17 @@ async def import_csv(
                     existing.power_source = norm["power_source"]
                 updated += 1
             else:
+                if user.role != UserRole.SUPER_ADMIN and user.organization:
+                    current_count = (
+                        db.query(Router)
+                        .join(Site, Router.site_id == Site.id)
+                        .filter(Site.organization_id == user.organization_id)
+                        .count()
+                    )
+                    if current_count + created >= user.organization.max_routers:
+                        skipped += 1
+                        errors.append(f"Row {idx}: Plan router limit ({user.organization.max_routers}) reached")
+                        continue
                 if not tag_id:
                     tag_id = f"{site.code}-{created + 1:03d}"
                 if not router_name:

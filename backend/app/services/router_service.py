@@ -46,8 +46,16 @@ def get_routers(
     return q.offset(skip).limit(limit).all()
 
 
+def _clean_router_data(data: dict) -> dict:
+    for key in ("bssid_2ghz", "bssid_5ghz", "management_ip", "building", "floor_or_pole", "hardware_model", "ssid", "installed_at"):
+        if key in data and isinstance(data[key], str):
+            val = data[key].strip()
+            data[key] = val.upper() if key in ("bssid_2ghz", "bssid_5ghz") and val else (val or None)
+    return data
+
+
 def create_router(db: Session, router_in: RouterCreate) -> Router:
-    db_router = Router(**router_in.model_dump())
+    db_router = Router(**_clean_router_data(router_in.model_dump()))
     db.add(db_router)
     db.commit()
     db.refresh(db_router)
@@ -58,7 +66,7 @@ def update_router(db: Session, router_id: int, router_in: RouterUpdate) -> Optio
     db_router = get_router(db, router_id)
     if not db_router:
         return None
-    for field, value in router_in.model_dump(exclude_unset=True).items():
+    for field, value in _clean_router_data(router_in.model_dump(exclude_unset=True)).items():
         setattr(db_router, field, value)
     db.commit()
     db.refresh(db_router)

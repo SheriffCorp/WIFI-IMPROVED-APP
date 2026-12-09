@@ -17,10 +17,14 @@ logger = logging.getLogger(__name__)
 TELEGRAM_API = "https://api.telegram.org/bot{token}/sendMessage"
 
 
-def _load_settings() -> AppSettings | None:
+def _load_settings(organization_id: int | None = None) -> AppSettings | None:
     db = SessionLocal()
     try:
-        return db.query(AppSettings).filter(AppSettings.id == 1).first()
+        if organization_id is not None:
+            s = db.query(AppSettings).filter(AppSettings.organization_id == organization_id).first()
+            if s:
+                return s
+        return db.query(AppSettings).filter(AppSettings.organization_id == None).first() or db.query(AppSettings).first()
     finally:
         db.close()
 
@@ -291,11 +295,13 @@ async def send_webhook(subject: str, text: str, s: AppSettings | None = None) ->
             return False
 
 
-async def dispatch_alert(subject: str, plain_text: str, html_text: str | None = None):
-    """Fire all configured notification channels in parallel."""
-    s = _load_settings()
+async def dispatch_alert(subject: str, plain_text: str, html_text: str | None = None, organization_id: int | None = None):
+    """Fire all configured notification channels in parallel for the target organization."""
+    s = _load_settings(organization_id)
+    tg_token = s.telegram_bot_token if s else None
+    tg_chat = s.telegram_chat_id if s else None
     await asyncio.gather(
-        send_telegram(html_text or plain_text),
+        send_telegram(html_text or plain_text, token=tg_token, chat_id=tg_chat),
         send_email(subject, plain_text, s=s),
         send_sms(f"{subject}: {plain_text}"[:300], s=s),
         send_whatsapp(f"{subject}\n{plain_text}", s=s),

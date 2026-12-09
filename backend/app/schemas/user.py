@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import Enum
 
 
-class UserRole(str, enum.Enum):
+class UserRole(str, Enum):
     SUPER_ADMIN = "SUPER_ADMIN"
     ADMIN = "ADMIN"
     TECHNICIAN = "TECHNICIAN"

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wifi-manager-v1';
+const CACHE_NAME = 'wifi-manager-v2';
 const APP_SHELL = ['/', '/index.html', '/manifest.json', '/wifi.svg'];
 
 self.addEventListener('install', (event) => {

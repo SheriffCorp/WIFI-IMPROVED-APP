@@ -46,3 +46,7 @@ docker compose up --build
 ```
 
 The container runs database migrations before starting the API and serves the built frontend from the same process.
+The Compose stack runs the ICMP poller as a separate service so multiple web workers cannot duplicate polls.
+
+For production, use managed PostgreSQL and external object storage for router photos. Render's filesystem and
+free-tier database storage are not durable enough for long-lived application data.

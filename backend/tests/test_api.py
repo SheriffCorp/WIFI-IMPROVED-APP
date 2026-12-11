@@ -2,6 +2,7 @@ import os
 import tempfile
 import pytest
 from fastapi.testclient import TestClient
+from datetime import datetime, timedelta, timezone
 
 # Use an isolated temporary SQLite DB for tests
 _tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -9,11 +10,18 @@ _tmp_db.close()
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db.name}"
 os.environ["DISABLE_POLLER"] = "1"
 os.environ["SECRET_KEY"] = "test-secret-key-that-is-at-least-32-characters"
+os.environ["ENCRYPTION_KEY"] = "test-encryption-key-at-least-32-characters"
 os.environ["BOOTSTRAP_ADMIN_USERNAME"] = "test-admin"
 os.environ["BOOTSTRAP_ADMIN_PASSWORD"] = "test-admin-password"
 os.environ["BOOTSTRAP_ADMIN_EMAIL"] = "test-admin@example.com"
 
-from app.core.database import engine  # noqa: E402
+from app.core.database import engine, SessionLocal  # noqa: E402
+from app.core.security import hash_password  # noqa: E402
+from app.core.crypto import decrypt_secret, encrypt_secret, SecretDecryptionError  # noqa: E402
+from app.models.organization import Organization, PlanTier, OrgStatus  # noqa: E402
+from app.models.site import Site  # noqa: E402
+from app.models.router import Router  # noqa: E402
+from app.models.user import User, UserRole  # noqa: E402
 from app.main import app  # noqa: E402
 
 
@@ -114,12 +122,12 @@ def test_mikrotik_parser_and_role_permissions(client):
     # Create a viewer user
     u = client.post("/api/v1/auth/users", json={
         "username": "viewer1",
-        "password": "password123",
+        "password": "password1234",
         "role": "VIEWER",
     }, headers=headers)
     assert u.status_code == 201
 
-    v_headers = _auth_header(client, "viewer1", "password123")
+    v_headers = _auth_header(client, "viewer1", "password1234")
     # Viewer cannot access admin settings or create sites
     assert client.get("/api/v1/settings/", headers=v_headers).status_code == 403
     assert client.post("/api/v1/sites/", json={"name": "Nope", "code": "NP"}, headers=v_headers).status_code == 403
@@ -131,3 +139,102 @@ def test_mikrotik_parser_and_role_permissions(client):
     }, headers=headers)
     assert p.status_code == 200
     assert p.json()["merged_count"] == 1
+
+
+def test_auth_hardening_and_tenant_isolation(client):
+    headers = _auth_header(client)
+    tenant_headers = _auth_header(client, "viewer1", "password1234")
+
+    db = SessionLocal()
+    try:
+        admin = db.query(User).filter(User.username == "test-admin").one()
+        other_org = Organization(
+            name="Other Tenant",
+            slug="other-tenant",
+            plan=PlanTier.PRO,
+            status=OrgStatus.ACTIVE,
+            max_sites=10,
+            max_routers=100,
+        )
+        db.add(other_org)
+        db.flush()
+        other_admin = User(
+            organization_id=other_org.id,
+            username="other-admin",
+            hashed_password=hash_password("other-admin-password"),
+            role=UserRole.ADMIN,
+            is_active=True,
+            email_verified=True,
+        )
+        other_site = Site(
+            organization_id=other_org.id,
+            name="Other Site",
+            code="OTHER",
+        )
+        db.add_all([other_admin, other_site])
+        db.flush()
+        other_router = Router(
+            site_id=other_site.id,
+            tag_id="OTHER-001",
+            router_name="Other Router",
+            power_source="Grid",
+        )
+        otp_user = User(
+            organization_id=admin.organization_id,
+            username="otp-user",
+            email="otp-user@example.com",
+            hashed_password=hash_password("otp-user-password"),
+            role=UserRole.VIEWER,
+            is_active=True,
+            email_verified=False,
+            verification_token="123456",
+            token_expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+        )
+        db.add_all([other_router, otp_user])
+        db.commit()
+        other_site_id = other_site.id
+        other_router_id = other_router.id
+    finally:
+        db.close()
+
+    assert client.get(f"/api/v1/sites/{other_site_id}", headers=tenant_headers).status_code == 404
+    assert client.get(f"/api/v1/routers/{other_router_id}", headers=tenant_headers).status_code == 404
+    assert client.get(f"/api/v1/mikrotik/health/{other_site_id}", headers=tenant_headers).status_code == 404
+
+    for _ in range(5):
+        response = client.post(
+            "/api/v1/auth/verify-otp",
+            json={"email": "otp-user@example.com", "otp": "000000"},
+        )
+        assert response.status_code == 400
+    assert client.post(
+        "/api/v1/auth/verify-otp",
+        json={"email": "otp-user@example.com", "otp": "123456"},
+    ).status_code == 400
+
+    for _ in range(3):
+        response = client.post(
+            "/api/v1/auth/resend-verification",
+            json={"email": "unknown@example.com"},
+        )
+        assert response.status_code == 200
+    assert client.post(
+        "/api/v1/auth/resend-verification",
+        json={"email": "unknown@example.com"},
+    ).status_code == 429
+
+    old_token = headers["Authorization"]
+    assert client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "test-admin-password", "new_password": "new-admin-password"},
+        headers=headers,
+    ).status_code == 200
+    assert client.get("/api/v1/auth/me", headers={"Authorization": old_token}).status_code == 401
+    assert _auth_header(client, "test-admin", "new-admin-password")
+
+
+def test_secrets_fail_loudly_when_decryption_is_invalid():
+    encrypted = encrypt_secret("sensitive-value")
+    assert decrypt_secret(encrypted) == "sensitive-value"
+    with pytest.raises(SecretDecryptionError):
+        decrypt_secret("enc::invalid-token")

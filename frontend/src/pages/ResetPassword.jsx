@@ -37,8 +37,8 @@ export default function ResetPassword() {
           <form onSubmit={submit} className="space-y-4">
             {err && <div className="text-xs text-red-400 bg-red-950/40 border border-red-800 rounded-lg p-2.5">{err}</div>}
             <div>
-              <label className="label">New Password (min 6 chars)</label>
-              <input className="input" type="password" required minLength={6} value={password} onChange={e => setPassword(e.target.value)} />
+              <label className="label">New Password (min 12 chars)</label>
+              <input className="input" type="password" required minLength={12} value={password} onChange={e => setPassword(e.target.value)} />
             </div>
             <button type="submit" className="btn-primary w-full flex items-center justify-center gap-2">
               <Lock size={14} /> Reset Password

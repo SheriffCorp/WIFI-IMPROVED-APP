@@ -11,12 +11,13 @@ from alembic.config import Config
 from app.core.config import settings
 from app.core.database import engine, Base, SessionLocal
 from app.core.scheduler import scheduler
-from app.core.security import hash_password
+from app.core.security import hash_password, verify_password
 from app.models import (
     organization as _org_model,
     site as _site_model,
     router as _router_model,
     user as _user_model,
+    auth_attempt as _auth_attempt_model,
     settings as _settings_model,
     maintenance as _maintenance_model,
     audit as _audit_model,
@@ -90,6 +91,12 @@ def _seed_defaults():
         if db.query(AppSettings).count() == 0:
             db.add(AppSettings(brand_name="Wi-Fi Network Manager", ping_interval_seconds=settings.PING_INTERVAL_SECONDS))
             db.commit()
+
+        for legacy_admin in db.query(User).filter(User.username == "admin").all():
+            if verify_password("admin123", legacy_admin.hashed_password):
+                legacy_admin.must_change_password = True
+                db.commit()
+                logger.warning("Legacy admin123 password detected; password change is required")
     finally:
         db.close()
 
@@ -141,7 +148,6 @@ app.add_middleware(
 )
 
 os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")
 
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")

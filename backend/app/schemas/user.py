@@ -89,6 +89,7 @@ class UserOut(BaseModel):
     role: UserRole
     is_active: bool
     email_verified: bool
+    must_change_password: bool = False
     organization: Optional[OrganizationSummary] = None
     created_at: Optional[datetime] = None
 

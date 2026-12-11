@@ -3,6 +3,7 @@ Multi-channel alert dispatcher: Telegram, Email (SMTP), SMS (Africa's Talking / 
 WhatsApp (Meta Cloud API / Twilio), and Slack/Discord/Generic Webhooks.
 """
 import asyncio
+from html import escape
 import logging
 import smtplib
 from email.message import EmailMessage
@@ -84,6 +85,10 @@ async def send_email(subject: str, body: str, s: AppSettings | None = None) -> b
 
 
 def build_otp_email_html(brand_name: str, recipient_name: str, otp_code: str, purpose: str = "Verify Your Email") -> str:
+    brand_name = escape(brand_name)
+    recipient_name = escape(recipient_name)
+    purpose = escape(purpose)
+    otp_code = escape(otp_code)
     return f"""<!DOCTYPE html>
 <html>
 <body style="margin:0;padding:0;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">

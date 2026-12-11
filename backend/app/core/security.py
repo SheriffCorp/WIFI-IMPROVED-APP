@@ -13,24 +13,40 @@ from app.models.user import User, UserRole
 from app.models.organization import OrgStatus
 
 ALGORITHM = "HS256"
-TOKEN_EXPIRE_HOURS = 24 * 7
+TOKEN_EXPIRE_HOURS = 24
+PASSWORD_HASH_ITERATIONS = 600_000
+MIN_PASSWORD_LENGTH = 12
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def hash_password(password: str) -> str:
     salt = os.urandom(16).hex()
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
-    return f"{salt}${dk.hex()}"
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), PASSWORD_HASH_ITERATIONS)
+    return f"{salt}${PASSWORD_HASH_ITERATIONS}${dk.hex()}"
 
 
 def verify_password(password: str, stored: str) -> bool:
     try:
-        salt, expected_hex = stored.split("$", 1)
-        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
+        parts = stored.split("$")
+        if len(parts) == 2:
+            salt, expected_hex = parts
+            iterations = 100_000
+        else:
+            salt, iterations_text, expected_hex = parts
+            iterations = int(iterations_text)
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations)
         return hmac.compare_digest(dk.hex(), expected_hex)
     except Exception:
         return False
+
+
+def password_needs_rehash(stored: str) -> bool:
+    try:
+        parts = stored.split("$")
+        return len(parts) != 3 or int(parts[1]) != PASSWORD_HASH_ITERATIONS
+    except (TypeError, ValueError):
+        return True
 
 
 def create_access_token(user: User) -> str:
@@ -39,6 +55,7 @@ def create_access_token(user: User) -> str:
         "username": user.username,
         "role": user.role.value,
         "org_id": user.organization_id,
+        "tv": user.token_version,
         "exp": datetime.now(timezone.utc) + timedelta(hours=TOKEN_EXPIRE_HOURS),
     }
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=ALGORITHM)
@@ -53,12 +70,15 @@ def get_current_user(
     try:
         payload = jwt.decode(creds.credentials, settings.SECRET_KEY, algorithms=[ALGORITHM])
         user_id = int(payload["sub"])
+        token_version = int(payload.get("tv", 0))
     except Exception:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
 
     user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
+    if user.token_version != token_version:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token is no longer valid")
     return user
 
 

@@ -1,5 +1,6 @@
 import re
 import secrets
+from html import escape
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -10,7 +11,8 @@ from app.core.database import get_db
 from app.core.rate_limit import check_rate_limit
 from app.core.security import (
     verify_password, hash_password, create_access_token,
-    get_current_user, require_admin
+    get_current_user, require_admin, password_needs_rehash,
+    MIN_PASSWORD_LENGTH,
 )
 from app.models.user import User, UserRole
 from app.models.organization import Organization, PlanTier, OrgStatus, PLAN_LIMITS
@@ -30,21 +32,19 @@ def _slugify(name: str) -> str:
     return base[:48]
 
 
-def _base_url(request: Request) -> str:
-    if env_settings.APP_BASE_URL and env_settings.APP_BASE_URL != "http://localhost:8000":
-        return env_settings.APP_BASE_URL.rstrip("/")
-    return str(request.base_url).rstrip("/")
+def _base_url() -> str:
+    return env_settings.APP_BASE_URL.rstrip("/")
 
 
 @router.post("/register")
 async def register(data: RegisterIn, request: Request, db: Session = Depends(get_db)):
-    check_rate_limit(request, "register", max_attempts=6, window_seconds=300)
+    check_rate_limit(db, request, "register", max_attempts=6, window_seconds=300)
     if db.query(User).filter(User.username == data.username.strip()).first():
         raise HTTPException(status_code=400, detail="Username is already taken")
     if db.query(User).filter(User.email == data.email.strip().lower()).first():
         raise HTTPException(status_code=400, detail="An account with this email already exists")
-    if len(data.password) < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+    if len(data.password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
 
     base_slug = _slugify(data.company_name)
     slug = base_slug
@@ -112,13 +112,20 @@ async def register(data: RegisterIn, request: Request, db: Session = Depends(get
 
 @router.post("/verify-otp")
 def verify_otp(data: VerifyOtpIn, request: Request, db: Session = Depends(get_db)):
-    check_rate_limit(request, f"otp:{data.email.strip().lower()}", max_attempts=8, window_seconds=300)
-    user = db.query(User).filter(User.email == data.email.strip().lower()).first()
+    email = data.email.strip().lower()
+    check_rate_limit(db, request, f"otp:{email}", max_attempts=8, window_seconds=300)
+    user = db.query(User).filter(User.email == email).first()
     if not user:
         raise HTTPException(status_code=400, detail="No account found for that email")
     if user.email_verified:
         return {"message": "Email is already verified! You can sign in."}
     if not user.verification_token or user.verification_token != data.otp.strip():
+        user.verification_attempts += 1
+        if user.verification_attempts >= 5:
+            user.verification_token = None
+            user.token_expires_at = None
+            user.verification_attempts = 0
+        db.commit()
         raise HTTPException(status_code=400, detail="Invalid 6-digit verification code")
     if user.token_expires_at:
         exp = user.token_expires_at if user.token_expires_at.tzinfo else user.token_expires_at.replace(tzinfo=timezone.utc)
@@ -128,38 +135,23 @@ def verify_otp(data: VerifyOtpIn, request: Request, db: Session = Depends(get_db
     user.email_verified = True
     user.verification_token = None
     user.token_expires_at = None
-    db.commit()
-    return {"message": "Email verified successfully! You can now sign in."}
-
-
-@router.get("/verify-email")
-def verify_email(token: str, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.verification_token == token).first()
-    if not user:
-        raise HTTPException(status_code=400, detail="Invalid or already used verification code")
-    if user.token_expires_at:
-        exp = user.token_expires_at if user.token_expires_at.tzinfo else user.token_expires_at.replace(tzinfo=timezone.utc)
-        if exp < datetime.now(timezone.utc):
-            raise HTTPException(status_code=400, detail="Verification code has expired. Request a new one.")
-
-    user.email_verified = True
-    user.verification_token = None
-    user.token_expires_at = None
+    user.verification_attempts = 0
     db.commit()
     return {"message": "Email verified successfully! You can now sign in."}
 
 
 @router.post("/resend-verification")
 async def resend_verification(data: ResendVerificationIn, request: Request, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == data.email.strip().lower()).first()
-    if not user:
-        return {"message": "If an account exists for that email, a new 6-digit code has been sent."}
-    if user.email_verified:
-        return {"message": "This email is already verified. You can sign in."}
+    email = data.email.strip().lower()
+    check_rate_limit(db, request, f"resend:{email}", max_attempts=3, window_seconds=900)
+    user = db.query(User).filter(User.email == email).first()
+    if not user or user.email_verified:
+        return {"message": "If an account exists and requires verification, a new 6-digit code has been sent."}
 
     otp = f"{secrets.randbelow(1000000):06d}"
     user.verification_token = otp
     user.token_expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
+    user.verification_attempts = 0
     db.commit()
 
     org_name = user.organization.name if user.organization else user.username
@@ -175,19 +167,20 @@ async def resend_verification(data: ResendVerificationIn, request: Request, db: 
 
 @router.post("/forgot-password")
 async def forgot_password(data: ForgotPasswordIn, request: Request, db: Session = Depends(get_db)):
-    check_rate_limit(request, "forgot", max_attempts=5, window_seconds=300)
-    user = db.query(User).filter(User.email == data.email.strip().lower()).first()
+    email = data.email.strip().lower()
+    check_rate_limit(db, request, f"forgot:{email}", max_attempts=5, window_seconds=300)
+    user = db.query(User).filter(User.email == email).first()
     if user:
         token = secrets.token_urlsafe(32)
         user.reset_token = token
         user.token_expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
         db.commit()
-        reset_link = f"{_base_url(request)}/reset-password?token={token}"
+        reset_link = f"{_base_url()}/reset-password?token={token}"
         html_body = (
             f'<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">'
             f'<div style="background:#0f172a;color:#fff;padding:20px 24px;"><strong>Wi-Fi Network Manager</strong><div style="font-size:18px;margin-top:4px;">Reset Your Password</div></div>'
             f'<div style="padding:24px;color:#334155;font-size:14px;">'
-            f'<p>Hi <strong>{user.username}</strong>,</p>'
+            f'<p>Hi <strong>{escape(user.username)}</strong>,</p>'
             f'<p>Click the button below to set a new password (valid for 1 hour):</p>'
             f'<p style="text-align:center;margin:24px 0;"><a href="{reset_link}" style="background:#0ea5e9;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold;">Reset Password</a></p>'
             f'<p style="font-size:12px;color:#64748b;">Or copy this link: {reset_link}</p></div></div>'
@@ -203,8 +196,8 @@ async def forgot_password(data: ForgotPasswordIn, request: Request, db: Session 
 
 @router.post("/reset-password")
 def reset_password(data: ResetPasswordIn, db: Session = Depends(get_db)):
-    if len(data.new_password) < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+    if len(data.new_password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
     user = db.query(User).filter(User.reset_token == data.token).first()
     if not user:
         raise HTTPException(status_code=400, detail="Invalid or expired reset token")
@@ -217,6 +210,8 @@ def reset_password(data: ResetPasswordIn, db: Session = Depends(get_db)):
     user.reset_token = None
     user.token_expires_at = None
     user.email_verified = True
+    user.must_change_password = False
+    user.token_version += 1
     db.commit()
     return {"message": "Password reset successfully. You can now sign in."}
 
@@ -227,8 +222,9 @@ def _to_user_out(user: User) -> UserOut:
 
 @router.post("/login", response_model=TokenOut)
 def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
-    check_rate_limit(request, "login", max_attempts=10, window_seconds=300)
     ident = data.username.strip()
+    check_rate_limit(db, request, f"login:{ident.lower()}", max_attempts=10, window_seconds=300)
+    check_rate_limit(db, request, "login", max_attempts=30, window_seconds=300)
     user = db.query(User).filter((User.username == ident) | (User.email == ident.lower())).first()
     if not user or not verify_password(data.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Invalid username/email or password")
@@ -236,6 +232,9 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=403, detail="Account is disabled")
     if not user.email_verified:
         raise HTTPException(status_code=403, detail="Email not verified. Please verify your email before signing in.")
+    if password_needs_rehash(user.hashed_password):
+        user.hashed_password = hash_password(data.password)
+        db.commit()
     record_audit(db, user, "LOGIN", user.username, organization_id=user.organization_id)
     db.commit()
     token = create_access_token(user)
@@ -255,9 +254,11 @@ def change_password(
 ):
     if not verify_password(data.current_password, user.hashed_password):
         raise HTTPException(status_code=400, detail="Current password is incorrect")
-    if len(data.new_password) < 6:
-        raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
+    if len(data.new_password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"New password must be at least {MIN_PASSWORD_LENGTH} characters")
     user.hashed_password = hash_password(data.new_password)
+    user.must_change_password = False
+    user.token_version += 1
     db.commit()
     return {"message": "Password updated"}
 
@@ -272,6 +273,8 @@ def list_users(admin: User = Depends(require_admin), db: Session = Depends(get_d
 
 @router.post("/users", response_model=UserOut, status_code=201)
 def create_user(data: UserCreate, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    if len(data.password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
     if data.role == UserRole.SUPER_ADMIN and admin.role != UserRole.SUPER_ADMIN:
         raise HTTPException(status_code=403, detail="Cannot create Super-Admin user")
     if db.query(User).filter(User.username == data.username).first():
@@ -320,7 +323,10 @@ def update_user(
     if data.is_active is not None:
         u.is_active = data.is_active
     if data.password:
+        if len(data.password) < MIN_PASSWORD_LENGTH:
+            raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
         u.hashed_password = hash_password(data.password)
+        u.token_version += 1
     db.commit()
     db.refresh(u)
     return u

@@ -243,6 +243,19 @@ export default function App() {
           <span className="font-semibold text-sm truncate">{brandName}</span>
         </header>
 
+        {user?.must_change_password && (
+          <div className="bg-amber-950/60 border-b border-amber-700/60 px-4 py-2 text-xs text-amber-200 flex items-center justify-between gap-2 print:hidden">
+            <span className="flex items-center gap-2">
+              <AlertTriangle size={14} className="text-amber-400 shrink-0" />
+              Your password must be changed before continuing.
+            </span>
+            <button onClick={() => { setPwMsg(null); setShowPwModal(true) }}
+              className="bg-amber-600 hover:bg-amber-500 text-white px-2.5 py-1 rounded text-[11px] font-semibold">
+              Change Now
+            </button>
+          </div>
+        )}
+
         <main className="flex-1 overflow-y-auto">
           {routerError && (
             <div className="mx-4 mt-4 flex items-center justify-between gap-3 rounded-lg border border-red-800 bg-red-950/60 px-4 py-3 text-xs text-red-200">
@@ -327,8 +340,8 @@ export default function App() {
                   onChange={e => setPwForm(f => ({ ...f, current: e.target.value }))} />
               </div>
               <div>
-                <label className="label">New Password (min 6 chars)</label>
-                <input className="input" type="password" required minLength={6} value={pwForm.next}
+                <label className="label">New Password (min 12 chars)</label>
+                <input className="input" type="password" required minLength={12} value={pwForm.next}
                   onChange={e => setPwForm(f => ({ ...f, next: e.target.value }))} />
               </div>
               <div className="flex gap-2 justify-end pt-1">

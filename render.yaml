@@ -9,7 +9,47 @@ services:
         sync: false
       - key: SECRET_KEY
         generateValue: true
+      - key: ENCRYPTION_KEY
+        generateValue: true
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
+      - key: BOOTSTRAP_ADMIN_USERNAME
+        value: admin
+      - key: BOOTSTRAP_ADMIN_EMAIL
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
+      - key: ENVIRONMENT
+        value: production
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"
       - key: PING_INTERVAL_SECONDS
         value: "60"
       - key: CORS_ORIGINS
         value: '["https://wifi-network-manager.onrender.com"]'
+      - key: DISABLE_POLLER
+        value: "1"
+
+  - type: worker
+    name: wifi-network-poller
+    runtime: docker
+    plan: free
+    dockerCommand: python -m app.poller
+    envVars:
+      - key: DATABASE_URL
+        fromService:
+          type: web
+          name: wifi-network-manager
+          envVarKey: DATABASE_URL
+      - key: SECRET_KEY
+        fromService:
+          type: web
+          name: wifi-network-manager
+          envVarKey: SECRET_KEY
+      - key: ENCRYPTION_KEY
+        fromService:
+          type: web
+          name: wifi-network-manager
+          envVarKey: ENCRYPTION_KEY
+      - key: PING_INTERVAL_SECONDS
+        value: "60"

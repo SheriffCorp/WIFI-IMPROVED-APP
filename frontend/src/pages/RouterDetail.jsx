@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { routerApi } from '../services/api'
+import AuthImage from '../components/AuthImage'
 import { useAuthStore } from '../store/authStore'
 import { ArrowLeft, Activity, Wrench, AlertTriangle, Upload, Zap } from 'lucide-react'
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts'
@@ -137,7 +138,7 @@ export default function RouterDetail() {
 
         <div className="card flex flex-col items-center justify-center">
           {router.photo_url ? (
-            <img src={router.photo_url} alt={router.router_name} className="w-full h-52 object-cover rounded-lg" />
+            <AuthImage src={router.photo_url} alt={router.router_name} className="w-full h-52 object-cover rounded-lg" />
           ) : (
             <div className="text-xs text-slate-500 py-16 text-center">No installation photo yet.</div>
           )}

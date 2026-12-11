@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { MapContainer, TileLayer, CircleMarker, Polyline, Popup, useMap } from 'react-leaflet'
 import { routerApi } from '../services/api'
 import { useRouterStore } from '../store/routerStore'
+import AuthImage from '../components/AuthImage'
 import { Layers, AlertTriangle } from 'lucide-react'
 import 'leaflet/dist/leaflet.css'
 
@@ -155,7 +156,7 @@ export default function MapView() {
               >
                 <Popup>
                   <div className="text-sm min-w-48">
-                    {p.photo_url && <img src={p.photo_url} alt="router" className="w-full h-28 object-cover rounded mb-2" />}
+                    {p.photo_url && <AuthImage src={p.photo_url} alt="router" className="w-full h-28 object-cover rounded mb-2" />}
                     <div className="font-bold text-slate-900">{p.router_name}</div>
                     <div className="text-slate-500 text-xs mb-2">{p.tag_id}{p.site_name ? ` · ${p.site_name}` : ''}</div>
                     <table className="text-xs w-full">

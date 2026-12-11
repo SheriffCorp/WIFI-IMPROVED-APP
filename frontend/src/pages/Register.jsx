@@ -136,8 +136,8 @@ export default function Register() {
                 value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} />
             </div>
             <div>
-              <label className="label">Password (min 6 chars) *</label>
-              <input className="input" type="password" required minLength={6} placeholder="••••••••"
+              <label className="label">Password (min 12 chars) *</label>
+              <input className="input" type="password" required minLength={12} placeholder="••••••••••••"
                 value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))} />
             </div>
             <button type="submit" disabled={loading} className="btn-primary w-full flex items-center justify-center gap-2">

@@ -8,6 +8,9 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str = "sqlite:///./wifiapp.db"
     SECRET_KEY: str
+    ENCRYPTION_KEY: str
+    LEGACY_ENCRYPTION_KEY: str = ""
+    ENVIRONMENT: str = "development"
     BOOTSTRAP_ADMIN_USERNAME: str = "admin"
     BOOTSTRAP_ADMIN_PASSWORD: str = ""
     BOOTSTRAP_ADMIN_EMAIL: str = ""
@@ -39,5 +42,15 @@ class Settings(BaseSettings):
         if value and len(value) < 12:
             raise ValueError("BOOTSTRAP_ADMIN_PASSWORD must contain at least 12 characters")
         return value
+
+    @field_validator("APP_BASE_URL")
+    @classmethod
+    def validate_app_base_url(cls, value: str, info) -> str:
+        environment = info.data.get("ENVIRONMENT", "development").lower()
+        if environment == "production" and (
+            not value or value.rstrip("/").lower() in {"http://localhost:8000", "http://localhost"}
+        ):
+            raise ValueError("APP_BASE_URL must be configured for production")
+        return value.rstrip("/")
 
 settings = Settings()

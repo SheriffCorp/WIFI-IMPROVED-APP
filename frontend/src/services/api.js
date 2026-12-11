@@ -25,11 +25,12 @@ api.interceptors.response.use(
   }
 )
 
+export default api
+
 export const authApi = {
   login: (username, password) => api.post('/auth/login', { username, password }).then(r => r.data),
   register: (data) => api.post('/auth/register', data).then(r => r.data),
   verifyOtp: (email, otp) => api.post('/auth/verify-otp', { email, otp }).then(r => r.data),
-  verifyEmail: (token) => api.get('/auth/verify-email', { params: { token } }).then(r => r.data),
   resendVerification: (email) => api.post('/auth/resend-verification', { email }).then(r => r.data),
   forgotPassword: (email) => api.post('/auth/forgot-password', { email }).then(r => r.data),
   resetPassword: (token, new_password) => api.post('/auth/reset-password', { token, new_password }).then(r => r.data),

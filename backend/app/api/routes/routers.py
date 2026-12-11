@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, Form
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from typing import List, Optional
@@ -41,6 +41,8 @@ def _to_router_out(r) -> RouterOut:
     out.site_code = r.site.code if r.site else None
     out.upstream_router_name = r.upstream_router.router_name if r.upstream_router else None
     out.downstream_count = len(r.downstream_routers)
+    if r.photo_url:
+        out.photo_url = f"/api/v1/routers/{r.id}/photo"
     return out
 
 
@@ -399,18 +401,43 @@ async def upload_photo(
 ):
     _get_scoped_router(db, router_id, user)
 
+    if file.content_type not in {"image/jpeg", "image/png", "image/webp"}:
+        raise HTTPException(status_code=400, detail="Only JPEG, PNG, and WebP images are allowed")
+
     ext = os.path.splitext(file.filename)[1].lower() or ".jpg"
+    if ext not in {".jpg", ".jpeg", ".png", ".webp"}:
+        raise HTTPException(status_code=400, detail="Unsupported image extension")
+
     filename = f"{uuid.uuid4().hex}{ext}"
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
     path = os.path.join(settings.UPLOAD_DIR, filename)
 
     async with aiofiles.open(path, "wb") as out_file:
         content = await file.read()
+        if len(content) > 5 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Image exceeds the 5 MB limit")
         await out_file.write(content)
 
     photo_url = f"/uploads/{filename}"
     updated = router_service.set_router_photo(db, router_id, photo_url)
     return _to_router_out(updated)
+
+
+@router.get("/{router_id}/photo")
+def get_router_photo(
+    router_id: int,
+    user: User = Depends(get_active_user),
+    db: Session = Depends(get_db),
+):
+    router = _get_scoped_router(db, router_id, user)
+    if not router.photo_url:
+        raise HTTPException(status_code=404, detail="Router photo not found")
+    filename = os.path.basename(router.photo_url)
+    path = os.path.abspath(os.path.join(settings.UPLOAD_DIR, filename))
+    upload_root = os.path.abspath(settings.UPLOAD_DIR)
+    if os.path.commonpath([upload_root, path]) != upload_root or not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="Router photo not found")
+    return FileResponse(path)
 
 
 @router.get("/{router_id}/blast-radius", response_model=List[RouterOut])

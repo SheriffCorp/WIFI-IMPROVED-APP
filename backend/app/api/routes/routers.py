@@ -16,6 +16,7 @@ from app.models.maintenance import MaintenanceLog
 from app.models.user import User, UserRole
 from app.schemas.router import RouterCreate, RouterUpdate, RouterOut, StatsOut, UptimeEventOut
 from app.services import router_service
+from app.services.audit_service import record_audit
 from app.services.monitor import ping_ip, compute_uptime_30d
 
 router = APIRouter(prefix="/routers", tags=["routers"])
@@ -92,6 +93,8 @@ def create_router(
     if existing:
         raise HTTPException(status_code=400, detail=f"Tag ID {router_in.tag_id} already exists in this site")
     r = router_service.create_router(db, router_in)
+    record_audit(db, user, "CREATE_ROUTER", f"{r.tag_id} · {r.router_name}", organization_id=site.organization_id)
+    db.commit()
     return _to_router_out(r)
 
 
@@ -381,7 +384,9 @@ def delete_router(
     user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    _get_scoped_router(db, router_id, user)
+    r = _get_scoped_router(db, router_id, user)
+    org_id = r.site.organization_id if r.site else user.organization_id
+    record_audit(db, user, "DELETE_ROUTER", f"{r.tag_id} · {r.router_name}", organization_id=org_id)
     router_service.delete_router(db, router_id)
 
 

@@ -1,6 +1,5 @@
 """
-ICMP ping poller + Root-Cause Correlation + Multi-channel alert service.
-Runs on APScheduler every PING_INTERVAL_SECONDS.
+ICMP ping poller + Root-Cause Correlation + Multi-channel alert service + 30-day DB pruning.
 """
 import asyncio
 import logging
@@ -45,6 +44,64 @@ def compute_uptime_30d(db: Session, router_id: int) -> float | None:
     return round((online_count / len(events)) * 100, 1)
 
 
+async def process_status_alerts(
+    db: Session,
+    newly_offline: dict[int, Router],
+    newly_online: dict[int, Router],
+    now: datetime,
+):
+    """Send root-cause-correlated outage & recovery alerts across all configured channels."""
+    if not newly_offline and not newly_online:
+        return
+
+    all_offline_ids = {
+        r.id for r in db.query(Router).filter(Router.status == RouterStatus.OFFLINE).all()
+    }
+
+    for rid, router in newly_offline.items():
+        if router.upstream_router_id and router.upstream_router_id in all_offline_ids:
+            continue
+
+        site_label = router.site.name if router.site else "Unknown Site"
+        downstream = get_blast_radius(db, rid)
+        affected_offline = [d for d in downstream if d.id in all_offline_ids]
+
+        subject = f"🔴 [{site_label}] {router.router_name} ({router.tag_id}) WENT OFFLINE"
+        plain = (
+            f"Location: {router.building or 'Unknown'} · {router.floor_or_pole or ''}\n"
+            f"IP: {router.management_ip}\n"
+        )
+        html = (
+            f"🔴 <b>[{site_label}] {router.router_name}</b> ({router.tag_id}) WENT OFFLINE\n"
+            f"📍 {router.building or 'Unknown'} · {router.floor_or_pole or ''}\n"
+            f"🌐 IP: <code>{router.management_ip}</code>\n"
+        )
+        if affected_offline:
+            names = ", ".join(d.router_name for d in affected_offline[:5])
+            more = f" +{len(affected_offline) - 5} more" if len(affected_offline) > 5 else ""
+            plain += f"Root-cause impact: {len(affected_offline)} downstream router(s) also offline ({names}{more})\n"
+            html += f"⚠️ <b>Root-cause impact:</b> {len(affected_offline)} downstream router(s) also offline ({names}{more})\n"
+        ts = now.strftime("%Y-%m-%d %H:%M:%S UTC")
+        plain += f"Time: {ts}"
+        html += f"⏱ {ts}"
+        org_id = router.site.organization_id if router.site else None
+        asyncio.create_task(dispatch_alert(subject, plain, html, organization_id=org_id))
+
+    for rid, router in newly_online.items():
+        site_label = router.site.name if router.site else "Unknown Site"
+        org_id = router.site.organization_id if router.site else None
+        subject = f"🟢 [{site_label}] {router.router_name} ({router.tag_id}) BACK ONLINE"
+        ts = now.strftime("%Y-%m-%d %H:%M:%S UTC")
+        plain = f"Location: {router.building or 'Unknown'} · {router.floor_or_pole or ''}\nIP: {router.management_ip}\nTime: {ts}"
+        html = (
+            f"🟢 <b>[{site_label}] {router.router_name}</b> ({router.tag_id}) BACK ONLINE\n"
+            f"📍 {router.building or 'Unknown'} · {router.floor_or_pole or ''}\n"
+            f"🌐 IP: <code>{router.management_ip}</code>\n"
+            f"⏱ {ts}"
+        )
+        asyncio.create_task(dispatch_alert(subject, plain, html, organization_id=org_id))
+
+
 async def poll_all_routers():
     """Pings every router with a management_ip, logs latency/uptime, and sends grouped alerts."""
     db: Session = SessionLocal()
@@ -85,57 +142,26 @@ async def poll_all_routers():
                     newly_online[router.id] = router
 
         db.commit()
-
-        all_offline_ids = {
-            r.id for r in db.query(Router).filter(Router.status == RouterStatus.OFFLINE).all()
-        }
-
-        for rid, router in newly_offline.items():
-            if router.upstream_router_id and router.upstream_router_id in all_offline_ids:
-                continue
-
-            site_label = router.site.name if router.site else "Unknown Site"
-            downstream = get_blast_radius(db, rid)
-            affected_offline = [d for d in downstream if d.id in all_offline_ids]
-
-            subject = f"🔴 [{site_label}] {router.router_name} ({router.tag_id}) WENT OFFLINE"
-            plain = (
-                f"Location: {router.building or 'Unknown'} · {router.floor_or_pole or ''}\n"
-                f"IP: {router.management_ip}\n"
-            )
-            html = (
-                f"🔴 <b>[{site_label}] {router.router_name}</b> ({router.tag_id}) WENT OFFLINE\n"
-                f"📍 {router.building or 'Unknown'} · {router.floor_or_pole or ''}\n"
-                f"🌐 IP: <code>{router.management_ip}</code>\n"
-            )
-            if affected_offline:
-                names = ", ".join(d.router_name for d in affected_offline[:5])
-                more = f" +{len(affected_offline) - 5} more" if len(affected_offline) > 5 else ""
-                plain += f"Root-cause impact: {len(affected_offline)} downstream router(s) also offline ({names}{more})\n"
-                html += f"⚠️ <b>Root-cause impact:</b> {len(affected_offline)} downstream router(s) also offline ({names}{more})\n"
-            ts = now.strftime("%Y-%m-%d %H:%M:%S UTC")
-            plain += f"Time: {ts}"
-            html += f"⏱ {ts}"
-            org_id = router.site.organization_id if router.site else None
-            asyncio.create_task(dispatch_alert(subject, plain, html, organization_id=org_id))
-
-        for rid, router in newly_online.items():
-            site_label = router.site.name if router.site else "Unknown Site"
-            org_id = router.site.organization_id if router.site else None
-            subject = f"🟢 [{site_label}] {router.router_name} ({router.tag_id}) BACK ONLINE"
-            ts = now.strftime("%Y-%m-%d %H:%M:%S UTC")
-            plain = f"Location: {router.building or 'Unknown'} · {router.floor_or_pole or ''}\nIP: {router.management_ip}\nTime: {ts}"
-            html = (
-                f"🟢 <b>[{site_label}] {router.router_name}</b> ({router.tag_id}) BACK ONLINE\n"
-                f"📍 {router.building or 'Unknown'} · {router.floor_or_pole or ''}\n"
-                f"🌐 IP: <code>{router.management_ip}</code>\n"
-                f"⏱ {ts}"
-            )
-            asyncio.create_task(dispatch_alert(subject, plain, html, organization_id=org_id))
-
+        await process_status_alerts(db, newly_offline, newly_online, now)
         logger.info("Poll complete.")
     except Exception as e:
         logger.error(f"Poller error: {e}")
+        db.rollback()
+    finally:
+        db.close()
+
+
+def prune_old_uptime_events():
+    """Delete UptimeEvent rows older than 30 days to keep database size bounded."""
+    db: Session = SessionLocal()
+    try:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+        deleted = db.query(UptimeEvent).filter(UptimeEvent.recorded_at < cutoff).delete()
+        db.commit()
+        if deleted:
+            logger.info(f"Pruned {deleted} uptime events older than 30 days.")
+    except Exception as e:
+        logger.warning(f"Prune failed: {e}")
         db.rollback()
     finally:
         db.close()

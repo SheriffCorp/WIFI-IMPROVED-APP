@@ -56,6 +56,12 @@ export const siteApi = {
   create: (data) => api.post('/sites/', data).then(r => r.data),
   update: (id, data) => api.patch(`/sites/${id}`, data).then(r => r.data),
   delete: (id) => api.delete(`/sites/${id}`),
+  generateAgentToken: (id) => api.post(`/sites/${id}/agent-token`).then(r => r.data),
+  downloadAgentScript: (id) => api.get(`/agent/script/${id}`, { responseType: 'blob' }).then(r => r.data),
+}
+
+export const auditApi = {
+  list: (limit = 150) => api.get('/audit/', { params: { limit } }).then(r => r.data),
 }
 
 export const settingsApi = {

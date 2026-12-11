@@ -1,6 +1,6 @@
-import { Routes, Route, NavLink, Navigate } from 'react-router-dom'
+import { Routes, Route, NavLink, Navigate, useNavigate } from 'react-router-dom'
 import {
-  Wifi, LayoutDashboard, Map, Radio, Wrench, Globe, Crown,
+  Wifi, LayoutDashboard, Map, Radio, Wrench, Globe, Crown, History, Search,
   Users as UsersIcon, LogOut, Key, Menu, X, GitBranch, FileBarChart, Sliders, AlertTriangle
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -24,6 +24,7 @@ import RouterDetail from './pages/RouterDetail'
 import Topology from './pages/Topology'
 import Reports from './pages/Reports'
 import Settings from './pages/Settings'
+import AuditLog from './pages/AuditLog'
 
 export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -32,26 +33,40 @@ export default function App() {
   const [pwMsg, setPwMsg] = useState(null)
   const [brandName, setBrandName] = useState('Wi-Fi Manager')
   const [subExpiredMsg, setSubExpiredMsg] = useState(null)
-  const { sites, activeSiteId, setActiveSite, fetchSites } = useRouterStore()
+  const [showCmd, setShowCmd] = useState(false)
+  const [cmdQuery, setCmdQuery] = useState('')
+  const navigate = useNavigate()
+
+  const { sites, routers, activeSiteId, setActiveSite, fetchSites } = useRouterStore()
   const { token, user, logout, refreshMe } = useAuthStore()
 
   const loadBrand = () => {
     const fn = token ? settingsApi.getMyBrand : settingsApi.getPublic
     fn().then(d => {
       if (d?.brand_name) setBrandName(d.brand_name)
-    }).catch(() => { })
+    }).catch(() => {})
   }
 
   useEffect(() => {
     const onLogout = () => { setSubExpiredMsg(null); logout() }
     const onExpired = (e) => setSubExpiredMsg(e.detail || 'Subscription expired. Contact support to renew.')
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setCmdQuery('')
+        setShowCmd(s => !s)
+      }
+      if (e.key === 'Escape') setShowCmd(false)
+    }
     window.addEventListener('auth-logout', onLogout)
     window.addEventListener('subscription-expired', onExpired)
     window.addEventListener('brand-updated', loadBrand)
+    window.addEventListener('keydown', onKey)
     return () => {
       window.removeEventListener('auth-logout', onLogout)
       window.removeEventListener('subscription-expired', onExpired)
       window.removeEventListener('brand-updated', loadBrand)
+      window.removeEventListener('keydown', onKey)
     }
   }, [token])
 
@@ -70,6 +85,7 @@ export default function App() {
       await authApi.changePassword(pwForm.current, pwForm.next)
       setPwMsg({ ok: true, text: 'Password updated successfully.' })
       setPwForm({ current: '', next: '' })
+      refreshMe()
     } catch (err) {
       setPwMsg({ ok: false, text: err.response?.data?.detail || err.message })
     }
@@ -78,12 +94,12 @@ export default function App() {
   if (!token) {
     return (
       <Routes>
-        <Route path="/register" element={<Register />} />
-        <Route path="/verify-email" element={<VerifyEmail />} />
+        <Route path="/register"        element={<Register />} />
+        <Route path="/verify-email"    element={<VerifyEmail />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
-        <Route path="/reset-password" element={<ResetPassword />} />
-        <Route path="/login" element={<Login />} />
-        <Route path="*" element={<Login />} />
+        <Route path="/reset-password"  element={<ResetPassword />} />
+        <Route path="/login"           element={<Login />} />
+        <Route path="*"                element={<Login />} />
       </Routes>
     )
   }
@@ -106,19 +122,28 @@ export default function App() {
   const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN'
   const navItems = [
     ...(user?.role === 'SUPER_ADMIN' ? [{ to: '/admin', label: 'Super-Admin', icon: Crown }] : []),
-    { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-    { to: '/sites', label: 'Sites', icon: Globe },
+    { to: '/',          label: 'Dashboard', icon: LayoutDashboard },
+    { to: '/sites',     label: 'Sites',     icon: Globe },
     { to: '/inventory', label: 'Inventory', icon: Wifi },
-    { to: '/topology', label: 'Topology', icon: GitBranch },
-    { to: '/map', label: 'Map', icon: Map },
-    { to: '/monitor', label: 'Monitor', icon: Radio },
-    { to: '/reports', label: 'Reports', icon: FileBarChart },
+    { to: '/topology',  label: 'Topology',  icon: GitBranch },
+    { to: '/map',       label: 'Map',       icon: Map },
+    { to: '/monitor',   label: 'Monitor',   icon: Radio },
+    { to: '/reports',   label: 'Reports',   icon: FileBarChart },
     ...(user?.role !== 'VIEWER' ? [{ to: '/mikrotik', label: 'MikroTik', icon: Wrench }] : []),
     ...(isAdmin ? [
-      { to: '/users', label: 'Users', icon: UsersIcon },
-      { to: '/settings', label: 'Settings', icon: Sliders },
+      { to: '/users',    label: 'Users',        icon: UsersIcon },
+      { to: '/audit',    label: 'Activity Log', icon: History },
+      { to: '/settings', label: 'Settings',     icon: Sliders },
     ] : []),
   ]
+
+  const matchedRouters = cmdQuery.trim()
+    ? routers.filter(r =>
+        `${r.tag_id} ${r.router_name} ${r.management_ip || ''} ${r.building || ''}`
+          .toLowerCase()
+          .includes(cmdQuery.trim().toLowerCase())
+      ).slice(0, 8)
+    : routers.slice(0, 5)
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -142,32 +167,39 @@ export default function App() {
           </button>
         </div>
 
-        <div className="px-3 pt-4 pb-2 border-b border-slate-800/80">
-          <label className="block text-[10px] uppercase tracking-wider text-slate-500 mb-1.5 px-1">
-            Active Site
-          </label>
-          <select
-            className="input text-xs py-1.5"
-            value={activeSiteId ?? ''}
-            onChange={(e) => setActiveSite(e.target.value || null)}
-          >
-            <option value="">All Sites ({sites.length})</option>
-            {sites.map(s => (
-              <option key={s.id} value={s.id}>
-                {s.code} · {s.name} ({s.router_count})
-              </option>
-            ))}
-          </select>
+        <div className="px-3 pt-3 space-y-2 pb-2 border-b border-slate-800/80">
+          <button onClick={() => { setCmdQuery(''); setShowCmd(true) }}
+            className="w-full flex items-center justify-between bg-slate-800/80 hover:bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-400">
+            <span className="flex items-center gap-1.5"><Search size={12} /> Quick Search…</span>
+            <kbd className="text-[10px] bg-slate-900 px-1.5 py-0.5 rounded">Ctrl+K</kbd>
+          </button>
+          <div>
+            <label className="block text-[10px] uppercase tracking-wider text-slate-500 mb-1 px-1">
+              Active Site
+            </label>
+            <select
+              className="input text-xs py-1.5"
+              value={activeSiteId ?? ''}
+              onChange={(e) => setActiveSite(e.target.value || null)}
+            >
+              <option value="">All Sites ({sites.length})</option>
+              {sites.map(s => (
+                <option key={s.id} value={s.id}>
+                  {s.code} · {s.name} ({s.router_count})
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+        <nav className="flex-1 px-3 py-3 space-y-1 overflow-y-auto">
           {navItems.map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} end={to === '/'} onClick={() => setSidebarOpen(false)}
               className={({ isActive }) =>
                 `flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors
                  ${isActive
-                  ? 'bg-sky-600/20 text-sky-400 ring-1 ring-sky-500/30'
-                  : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'}`
+                   ? 'bg-sky-600/20 text-sky-400 ring-1 ring-sky-500/30'
+                   : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800'}`
               }>
               <Icon size={16} />
               {label}
@@ -203,24 +235,74 @@ export default function App() {
           <span className="font-semibold text-sm truncate">{brandName}</span>
         </header>
 
+        {user?.must_change_password && (
+          <div className="bg-amber-950/60 border-b border-amber-700/60 px-4 py-2 text-xs text-amber-200 flex items-center justify-between gap-2 print:hidden">
+            <span className="flex items-center gap-2">
+              <AlertTriangle size={14} className="text-amber-400 shrink-0" />
+              Security notice: You are still using the default <code>admin123</code> password.
+            </span>
+            <button onClick={() => { setPwMsg(null); setShowPwModal(true) }}
+              className="bg-amber-600 hover:bg-amber-500 text-white px-2.5 py-1 rounded text-[11px] font-semibold">
+              Change Now
+            </button>
+          </div>
+        )}
+
         <main className="flex-1 overflow-y-auto">
           <Routes>
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/admin" element={<SuperAdmin />} />
-            <Route path="/sites" element={<Sites />} />
-            <Route path="/inventory" element={<Inventory />} />
+            <Route path="/"            element={<Dashboard />} />
+            <Route path="/admin"       element={<SuperAdmin />} />
+            <Route path="/sites"       element={<Sites />} />
+            <Route path="/inventory"   element={<Inventory />} />
             <Route path="/routers/:id" element={<RouterDetail />} />
-            <Route path="/topology" element={<Topology />} />
-            <Route path="/map" element={<MapView />} />
-            <Route path="/monitor" element={<Monitor />} />
-            <Route path="/reports" element={<Reports />} />
-            <Route path="/mikrotik" element={<MikroTik />} />
-            <Route path="/users" element={<Users />} />
-            <Route path="/settings" element={<Settings />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="/topology"    element={<Topology />} />
+            <Route path="/map"         element={<MapView />} />
+            <Route path="/monitor"     element={<Monitor />} />
+            <Route path="/reports"     element={<Reports />} />
+            <Route path="/mikrotik"    element={<MikroTik />} />
+            <Route path="/users"       element={<Users />} />
+            <Route path="/audit"       element={<AuditLog />} />
+            <Route path="/settings"    element={<Settings />} />
+            <Route path="*"            element={<Navigate to="/" replace />} />
           </Routes>
         </main>
       </div>
+
+      {/* Ctrl+K Command Palette */}
+      {showCmd && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-start justify-center pt-20 p-4"
+          onClick={e => { if (e.target === e.currentTarget) setShowCmd(false) }}>
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
+            <div className="flex items-center gap-2 px-4 py-3 border-b border-slate-800">
+              <Search size={16} className="text-slate-400" />
+              <input
+                className="bg-transparent text-sm w-full focus:outline-none text-slate-100"
+                placeholder="Search router tag, name, IP, or building…"
+                autoFocus
+                value={cmdQuery}
+                onChange={e => setCmdQuery(e.target.value)}
+              />
+              <button onClick={() => setShowCmd(false)}><X size={16} className="text-slate-400" /></button>
+            </div>
+            <div className="max-h-72 overflow-y-auto divide-y divide-slate-800/60">
+              {matchedRouters.length === 0 ? (
+                <div className="p-4 text-xs text-slate-500 text-center">No matching routers.</div>
+              ) : matchedRouters.map(r => (
+                <button key={r.id}
+                  onClick={() => { setShowCmd(false); navigate(`/routers/${r.id}`) }}
+                  className="w-full text-left px-4 py-2.5 hover:bg-slate-800/70 flex items-center justify-between text-xs">
+                  <span>
+                    <span className="font-mono text-sky-400 mr-2">{r.tag_id}</span>
+                    <span className="font-medium text-slate-200">{r.router_name}</span>
+                    {r.building && <span className="text-slate-500 ml-2">· {r.building}</span>}
+                  </span>
+                  <span className="font-mono text-slate-400">{r.management_ip || '—'}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {showPwModal && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"

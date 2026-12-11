@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from typing import List, Dict
 
 from app.core.database import get_db
+from app.core.crypto import decrypt_secret
 from app.core.security import require_tech_or_admin, get_active_user
 from app.models.site import Site
 from app.models.router import Router
@@ -72,7 +73,7 @@ def sync_mikrotik_live(
             site.mikrotik_host,
             site.mikrotik_port or 8728,
             site.mikrotik_user,
-            site.mikrotik_password or "",
+            decrypt_secret(site.mikrotik_password) or "",
         )
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"MikroTik connection failed: {e}")
@@ -132,7 +133,7 @@ def get_mikrotik_health(
             site.mikrotik_host,
             site.mikrotik_port or 8728,
             site.mikrotik_user,
-            site.mikrotik_password or "",
+            decrypt_secret(site.mikrotik_password) or "",
         )
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"MikroTik health check failed: {e}")

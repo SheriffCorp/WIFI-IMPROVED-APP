@@ -11,6 +11,7 @@ from app.models.organization import Organization, SubscriptionPayment, PlanTier,
 from app.models.site import Site
 from app.models.router import Router, RouterStatus
 from app.models.user import User
+from app.services.audit_service import record_audit
 
 router = APIRouter(prefix="/admin", tags=["super-admin"])
 
@@ -141,6 +142,7 @@ def renew_tenant(
         notes=data.notes,
     )
     db.add(payment)
+    record_audit(db, admin, "RENEW_SUBSCRIPTION", org.name, f"{data.plan.value} +{data.days_added}d ({data.amount} {data.currency})", organization_id=org.id)
     db.commit()
     return {"message": f"Renewed {org.name} for {data.days_added} days", "expires_at": org.expires_at}
 
@@ -174,6 +176,7 @@ def update_tenant(
             u.email_verified = True
             u.verification_token = None
 
+    record_audit(db, "super_admin", "UPDATE_TENANT", org.name, f"status={org.status.value}, plan={org.plan.value}", organization_id=org.id)
     db.commit()
     return {"message": "Tenant updated"}
 

@@ -41,6 +41,7 @@ class SiteOut(SiteBase):
     router_count: int = 0
     online_count: int = 0
     has_mikrotik_creds: bool = False
+    has_agent_token: bool = False
     created_at: Optional[datetime] = None
 
     class Config:

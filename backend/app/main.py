@@ -3,12 +3,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from contextlib import asynccontextmanager
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlalchemy import text, inspect
 import os, logging
 
 from app.core.config import settings
 from app.core.database import engine, Base, SessionLocal
+from app.core.scheduler import scheduler
 from app.core.security import hash_password
 from app.models import (
     organization as _org_model,
@@ -17,18 +17,17 @@ from app.models import (
     user as _user_model,
     settings as _settings_model,
     maintenance as _maintenance_model,
+    audit as _audit_model,
 )
 from app.models.organization import Organization, PlanTier, OrgStatus
 from app.models.site import Site
 from app.models.settings import AppSettings
 from app.models.user import User, UserRole
-from app.api.routes import routers, mikrotik, sites, auth, settings as settings_routes, admin
-from app.services.monitor import poll_all_routers
+from app.api.routes import routers, mikrotik, sites, auth, settings as settings_routes, admin, audit, agent
+from app.services.monitor import poll_all_routers, prune_old_uptime_events
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-
-scheduler = AsyncIOScheduler()
 
 
 def _ensure_schema_migrations():
@@ -68,6 +67,7 @@ def _ensure_schema_migrations():
                 "mikrotik_port": "ALTER TABLE sites ADD COLUMN mikrotik_port INTEGER DEFAULT 8728",
                 "mikrotik_user": "ALTER TABLE sites ADD COLUMN mikrotik_user VARCHAR(64)",
                 "mikrotik_password": "ALTER TABLE sites ADD COLUMN mikrotik_password VARCHAR(128)",
+                "agent_token": "ALTER TABLE sites ADD COLUMN agent_token VARCHAR(128)",
             }.items():
                 if col not in s_cols:
                     conn.execute(text(ddl))
@@ -180,6 +180,13 @@ async def lifespan(app: FastAPI):
             id="ping_poller",
             replace_existing=True,
         )
+        scheduler.add_job(
+            prune_old_uptime_events,
+            "interval",
+            hours=24,
+            id="prune_uptime",
+            replace_existing=True,
+        )
         scheduler.start()
         logger.info(f"Poller started — interval: {settings.PING_INTERVAL_SECONDS}s")
 
@@ -209,6 +216,8 @@ app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads"
 
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
+app.include_router(audit.router, prefix="/api/v1")
+app.include_router(agent.router, prefix="/api/v1")
 app.include_router(settings_routes.router, prefix="/api/v1")
 app.include_router(sites.router, prefix="/api/v1")
 app.include_router(routers.router, prefix="/api/v1")

@@ -3,10 +3,13 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.config import settings as env_settings
+from app.core.crypto import encrypt_secret
+from app.core.scheduler import reschedule_poller
 from app.core.security import get_current_user, require_admin
 from app.models.settings import AppSettings
 from app.models.user import User, UserRole
 from app.schemas.settings import PublicBrandOut, AppSettingsOut, AppSettingsUpdate
+from app.services.audit_service import record_audit
 from app.services.notifications import (
     send_telegram, send_email, send_sms, send_whatsapp, send_webhook
 )
@@ -99,8 +102,13 @@ def update_settings(
     for sf in SECRET_FIELDS:
         if payload.get(sf) == "":
             payload.pop(sf)
+        elif payload.get(sf):
+            payload[sf] = encrypt_secret(payload[sf])
     for k, v in payload.items():
         setattr(s, k, v)
+    if "ping_interval_seconds" in payload and payload["ping_interval_seconds"]:
+        reschedule_poller(payload["ping_interval_seconds"])
+    record_audit(db, admin, "UPDATE_SETTINGS", s.brand_name, organization_id=org_id)
     db.commit()
     db.refresh(s)
     return _to_out(s)

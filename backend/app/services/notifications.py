@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import httpx
 
 from app.core.config import settings as env_settings
+from app.core.crypto import decrypt_secret
 from app.core.database import SessionLocal
 from app.models.settings import AppSettings
 
@@ -31,7 +32,7 @@ def _load_settings(organization_id: int | None = None) -> AppSettings | None:
 
 async def send_telegram(message: str, token: str | None = None, chat_id: str | None = None) -> bool:
     s = _load_settings() if (not token or not chat_id) else None
-    token = token or (s.telegram_bot_token if s else None) or env_settings.TELEGRAM_BOT_TOKEN
+    token = decrypt_secret(token) or decrypt_secret(s.telegram_bot_token if s else None) or env_settings.TELEGRAM_BOT_TOKEN
     chat_id = chat_id or (s.telegram_chat_id if s else None) or env_settings.TELEGRAM_CHAT_ID
     if not token or not chat_id:
         return False
@@ -46,7 +47,8 @@ async def send_telegram(message: str, token: str | None = None, chat_id: str | N
 
 
 def _send_email_sync(s: AppSettings, subject: str, body: str) -> bool:
-    if not (s and s.smtp_host and s.smtp_user and s.smtp_password and s.alert_emails):
+    smtp_pw = decrypt_secret(s.smtp_password) if s else None
+    if not (s and s.smtp_host and s.smtp_user and smtp_pw and s.alert_emails):
         return False
     recipients = [e.strip() for e in s.alert_emails.split(",") if e.strip()]
     if not recipients:
@@ -61,12 +63,12 @@ def _send_email_sync(s: AppSettings, subject: str, body: str) -> bool:
     try:
         if port == 465:
             with smtplib.SMTP_SSL(s.smtp_host, port, timeout=10) as srv:
-                srv.login(s.smtp_user, s.smtp_password)
+                srv.login(s.smtp_user, smtp_pw)
                 srv.send_message(msg)
         else:
             with smtplib.SMTP(s.smtp_host, port, timeout=10) as srv:
                 srv.starttls()
-                srv.login(s.smtp_user, s.smtp_password)
+                srv.login(s.smtp_user, smtp_pw)
                 srv.send_message(msg)
         return True
     except Exception as e:
@@ -182,7 +184,8 @@ async def send_platform_email(to_email: str, subject: str, body: str, html_body:
 
 async def send_sms(text: str, s: AppSettings | None = None) -> bool:
     s = s or _load_settings()
-    if not (s and s.sms_provider and s.sms_username and s.sms_api_key and s.alert_phones):
+    sms_key = decrypt_secret(s.sms_api_key) if s else None
+    if not (s and s.sms_provider and s.sms_username and sms_key and s.alert_phones):
         return False
     phones = [p.strip() for p in s.alert_phones.split(",") if p.strip()]
     if not phones:
@@ -200,7 +203,7 @@ async def send_sms(text: str, s: AppSettings | None = None) -> bool:
                 resp = await client.post(
                     url,
                     data=data,
-                    headers={"apiKey": s.sms_api_key, "Accept": "application/json"},
+                    headers={"apiKey": sms_key, "Accept": "application/json"},
                 )
                 return resp.status_code in (200, 201)
 
@@ -211,7 +214,7 @@ async def send_sms(text: str, s: AppSettings | None = None) -> bool:
                     resp = await client.post(
                         url,
                         data={"To": phone, "From": s.sms_sender_id or "", "Body": text},
-                        auth=(s.sms_username, s.sms_api_key),
+                        auth=(s.sms_username, sms_key),
                     )
                     if resp.status_code not in (200, 201):
                         ok = False
@@ -224,7 +227,8 @@ async def send_sms(text: str, s: AppSettings | None = None) -> bool:
 
 async def send_whatsapp(text: str, s: AppSettings | None = None) -> bool:
     s = s or _load_settings()
-    if not (s and s.whatsapp_provider and s.whatsapp_phone_id and s.whatsapp_token and s.whatsapp_to):
+    wa_tok = decrypt_secret(s.whatsapp_token) if s else None
+    if not (s and s.whatsapp_provider and s.whatsapp_phone_id and wa_tok and s.whatsapp_to):
         return False
     recipients = [p.strip() for p in s.whatsapp_to.split(",") if p.strip()]
     if not recipients:
@@ -245,7 +249,7 @@ async def send_whatsapp(text: str, s: AppSettings | None = None) -> bool:
                             "type": "text",
                             "text": {"body": text},
                         },
-                        headers={"Authorization": f"Bearer {s.whatsapp_token}"},
+                        headers={"Authorization": f"Bearer {wa_tok}"},
                     )
                     if resp.status_code not in (200, 201):
                         ok = False
@@ -253,9 +257,9 @@ async def send_whatsapp(text: str, s: AppSettings | None = None) -> bool:
 
             if s.whatsapp_provider == "twilio":
                 # whatsapp_token format: ACCOUNT_SID:AUTH_TOKEN
-                if ":" not in s.whatsapp_token:
+                if ":" not in wa_tok:
                     return False
-                sid, auth_tok = s.whatsapp_token.split(":", 1)
+                sid, auth_tok = wa_tok.split(":", 1)
                 url = f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
                 from_wa = s.whatsapp_phone_id if s.whatsapp_phone_id.startswith("whatsapp:") else f"whatsapp:{s.whatsapp_phone_id}"
                 ok = True

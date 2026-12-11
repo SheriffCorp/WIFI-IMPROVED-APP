@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useRouterStore } from '../store/routerStore'
 import { useAuthStore } from '../store/authStore'
-import { Globe, Plus, Edit2, Trash2, X, Wifi, Router as RouterIcon } from 'lucide-react'
+import { siteApi } from '../services/api'
+import { Globe, Plus, Edit2, Trash2, X, Wifi, Router as RouterIcon, Cpu, Download } from 'lucide-react'
 
 const EMPTY = {
   name: '', code: '', location: '', uplink_provider: '',
@@ -19,6 +20,23 @@ export default function Sites() {
   const [editing, setEditing] = useState(null)
   const [form, setForm] = useState(EMPTY)
   const [error, setError] = useState(null)
+  const [agentModal, setAgentModal] = useState(null)
+
+  const handleAgentSetup = async (s) => {
+    const res = await siteApi.generateAgentToken(s.id)
+    setAgentModal({ site: s, token: res.agent_token })
+    fetchSites()
+  }
+
+  const downloadScript = async (s) => {
+    const blob = await siteApi.downloadAgentScript(s.id)
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `site_agent_${s.code.toLowerCase()}.py`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
 
   useEffect(() => { fetchSites() }, [])
 
@@ -134,12 +152,20 @@ export default function Sites() {
                   </div>
                 </div>
 
-                <button
-                  onClick={() => setActiveSite(isActive ? null : s.id)}
-                  className={isActive ? 'btn-secondary w-full text-xs' : 'btn-primary w-full text-xs'}
-                >
-                  {isActive ? 'Showing This Site (Click for All)' : 'Focus This Site'}
-                </button>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => setActiveSite(isActive ? null : s.id)}
+                    className={`${isActive ? 'btn-secondary' : 'btn-primary'} flex-1 text-xs`}
+                  >
+                    {isActive ? 'Focused (Click for All)' : 'Focus Site'}
+                  </button>
+                  {isAdmin && (
+                    <button onClick={() => handleAgentSetup(s)} title="Remote Site Poller Agent"
+                      className="btn-secondary text-xs px-2.5 flex items-center gap-1">
+                      <Cpu size={13} /> Agent
+                    </button>
+                  )}
+                </div>
               </div>
             )
           })}
@@ -228,6 +254,33 @@ export default function Sites() {
                 <button type="submit" className="btn-primary">{editing ? 'Save Changes' : 'Create Site'}</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {agentModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          onClick={e => { if (e.target === e.currentTarget) setAgentModal(null) }}>
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-base flex items-center gap-2">
+                <Cpu size={16} className="text-sky-400" /> Remote Site Agent: {agentModal.site.name}
+              </h2>
+              <button onClick={() => setAgentModal(null)}><X size={18} className="text-slate-400" /></button>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Run this lightweight Python script on any Raspberry Pi, Linux box, or PC inside this site&apos;s LAN so your cloud app can monitor private <code className="text-sky-300">192.168.x.x</code> routers over HTTPS.
+            </p>
+            <div>
+              <label className="label">Agent Token (already embedded in downloaded script)</label>
+              <input className="input font-mono text-xs" readOnly value={agentModal.token} />
+            </div>
+            <div className="flex gap-2 justify-end pt-1">
+              <button onClick={() => downloadScript(agentModal.site)} className="btn-primary text-xs flex items-center gap-1.5">
+                <Download size={14} /> Download site_agent_{agentModal.site.code.toLowerCase()}.py
+              </button>
+              <button onClick={() => setAgentModal(null)} className="btn-secondary text-xs">Close</button>
+            </div>
           </div>
         </div>
       )}

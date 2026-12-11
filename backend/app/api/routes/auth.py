@@ -7,6 +7,7 @@ from typing import List
 
 from app.core.config import settings as env_settings
 from app.core.database import get_db
+from app.core.rate_limit import check_rate_limit
 from app.core.security import (
     verify_password, hash_password, create_access_token,
     get_current_user, require_admin
@@ -18,6 +19,7 @@ from app.schemas.user import (
     LoginIn, TokenOut, UserOut, UserCreate, UserUpdate, ChangePasswordIn,
     RegisterIn, ResendVerificationIn, VerifyOtpIn, ForgotPasswordIn, ResetPasswordIn
 )
+from app.services.audit_service import record_audit
 from app.services.notifications import send_platform_email, build_otp_email_html
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -36,6 +38,7 @@ def _base_url(request: Request) -> str:
 
 @router.post("/register")
 async def register(data: RegisterIn, request: Request, db: Session = Depends(get_db)):
+    check_rate_limit(request, "register", max_attempts=6, window_seconds=300)
     if db.query(User).filter(User.username == data.username.strip()).first():
         raise HTTPException(status_code=400, detail="Username is already taken")
     if db.query(User).filter(User.email == data.email.strip().lower()).first():
@@ -108,7 +111,8 @@ async def register(data: RegisterIn, request: Request, db: Session = Depends(get
 
 
 @router.post("/verify-otp")
-def verify_otp(data: VerifyOtpIn, db: Session = Depends(get_db)):
+def verify_otp(data: VerifyOtpIn, request: Request, db: Session = Depends(get_db)):
+    check_rate_limit(request, f"otp:{data.email.strip().lower()}", max_attempts=8, window_seconds=300)
     user = db.query(User).filter(User.email == data.email.strip().lower()).first()
     if not user:
         raise HTTPException(status_code=400, detail="No account found for that email")
@@ -171,6 +175,7 @@ async def resend_verification(data: ResendVerificationIn, request: Request, db: 
 
 @router.post("/forgot-password")
 async def forgot_password(data: ForgotPasswordIn, request: Request, db: Session = Depends(get_db)):
+    check_rate_limit(request, "forgot", max_attempts=5, window_seconds=300)
     user = db.query(User).filter(User.email == data.email.strip().lower()).first()
     if user:
         token = secrets.token_urlsafe(32)
@@ -216,8 +221,17 @@ def reset_password(data: ResetPasswordIn, db: Session = Depends(get_db)):
     return {"message": "Password reset successfully. You can now sign in."}
 
 
+def _to_user_out(user: User) -> UserOut:
+    out = UserOut.model_validate(user)
+    out.must_change_password = (
+        user.username == "admin" and verify_password("admin123", user.hashed_password)
+    )
+    return out
+
+
 @router.post("/login", response_model=TokenOut)
-def login(data: LoginIn, db: Session = Depends(get_db)):
+def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
+    check_rate_limit(request, "login", max_attempts=10, window_seconds=300)
     ident = data.username.strip()
     user = db.query(User).filter((User.username == ident) | (User.email == ident.lower())).first()
     if not user or not verify_password(data.password, user.hashed_password):
@@ -226,13 +240,15 @@ def login(data: LoginIn, db: Session = Depends(get_db)):
         raise HTTPException(status_code=403, detail="Account is disabled")
     if not user.email_verified:
         raise HTTPException(status_code=403, detail="Email not verified. Please verify your email before signing in.")
+    record_audit(db, user, "LOGIN", user.username, organization_id=user.organization_id)
+    db.commit()
     token = create_access_token(user)
-    return TokenOut(access_token=token, user=UserOut.model_validate(user))
+    return TokenOut(access_token=token, user=_to_user_out(user))
 
 
 @router.get("/me", response_model=UserOut)
 def me(user: User = Depends(get_current_user)):
-    return user
+    return _to_user_out(user)
 
 
 @router.post("/change-password")

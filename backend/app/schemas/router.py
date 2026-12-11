@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Optional, Dict
 from datetime import datetime
 from enum import Enum
@@ -12,8 +12,8 @@ class RouterStatus(str, Enum):
 
 class RouterBase(BaseModel):
     site_id: int
-    tag_id: str = Field(..., example="SITE-001")
-    router_name: str = Field(..., example="BlockA-3F-02")
+    tag_id: str = Field(..., json_schema_extra={"example": "SITE-001"})
+    router_name: str = Field(..., json_schema_extra={"example": "BlockA-3F-02"})
     bssid_2ghz: Optional[str] = None
     bssid_5ghz: Optional[str] = None
     management_ip: Optional[str] = None
@@ -62,6 +62,8 @@ class RouterUpdate(BaseModel):
 
 
 class RouterOut(RouterBase):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     site_name: Optional[str] = None
     site_code: Optional[str] = None
@@ -76,20 +78,14 @@ class RouterOut(RouterBase):
     upstream_router_name: Optional[str] = None
     downstream_count: Optional[int] = 0
 
-    class Config:
-        from_attributes = True
-
-
 class UptimeEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     router_id: int
     status: RouterStatus
     recorded_at: datetime
     response_ms: Optional[float] = None
-
-    class Config:
-        from_attributes = True
-
 
 class StatsOut(BaseModel):
     total: int

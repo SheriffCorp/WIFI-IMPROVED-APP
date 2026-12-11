@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from typing import Optional
 from datetime import datetime
 from enum import Enum
@@ -66,6 +66,8 @@ class UserUpdate(BaseModel):
 
 
 class OrganizationSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     name: str
     slug: str
@@ -75,11 +77,9 @@ class OrganizationSummary(BaseModel):
     max_routers: int
     expires_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
-
-
 class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     organization_id: Optional[int] = None
     username: str
@@ -89,13 +89,8 @@ class UserOut(BaseModel):
     role: UserRole
     is_active: bool
     email_verified: bool
-    must_change_password: bool = False
     organization: Optional[OrganizationSummary] = None
     created_at: Optional[datetime] = None
-
-    class Config:
-        from_attributes = True
-
 
 class TokenOut(BaseModel):
     access_token: str

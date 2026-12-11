@@ -1,11 +1,11 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Optional
 from datetime import datetime
 
 
 class SiteBase(BaseModel):
-    name: str = Field(..., example="North Campus Network")
-    code: str = Field(..., max_length=16, example="NCN")
+    name: str = Field(..., json_schema_extra={"example": "North Campus Network"})
+    code: str = Field(..., max_length=16, json_schema_extra={"example": "NCN"})
     location: Optional[str] = None
     uplink_provider: Optional[str] = None
     uplink_mbps: Optional[int] = None
@@ -37,12 +37,11 @@ class SiteUpdate(BaseModel):
 
 
 class SiteOut(SiteBase):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     router_count: int = 0
     online_count: int = 0
     has_mikrotik_creds: bool = False
     has_agent_token: bool = False
     created_at: Optional[datetime] = None
-
-    class Config:
-        from_attributes = True

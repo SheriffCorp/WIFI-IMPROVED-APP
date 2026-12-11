@@ -1,10 +1,16 @@
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import field_validator
 from typing import List
 
 
 class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
     DATABASE_URL: str = "sqlite:///./wifiapp.db"
-    SECRET_KEY: str = "change-me-to-a-long-random-secret-key-at-least-32-chars"
+    SECRET_KEY: str
+    BOOTSTRAP_ADMIN_USERNAME: str = "admin"
+    BOOTSTRAP_ADMIN_PASSWORD: str = ""
+    BOOTSTRAP_ADMIN_EMAIL: str = ""
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_CHAT_ID: str = ""
     PING_INTERVAL_SECONDS: int = 60
@@ -20,8 +26,18 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str = ""
     APP_BASE_URL: str = "http://localhost:8000"
 
-    class Config:
-        env_file = ".env"
+    @field_validator("SECRET_KEY")
+    @classmethod
+    def validate_secret_key(cls, value: str) -> str:
+        if len(value) < 32:
+            raise ValueError("SECRET_KEY must contain at least 32 characters")
+        return value
 
+    @field_validator("BOOTSTRAP_ADMIN_PASSWORD")
+    @classmethod
+    def validate_bootstrap_password(cls, value: str) -> str:
+        if value and len(value) < 12:
+            raise ValueError("BOOTSTRAP_ADMIN_PASSWORD must contain at least 12 characters")
+        return value
 
 settings = Settings()

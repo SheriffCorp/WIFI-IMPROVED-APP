@@ -222,11 +222,7 @@ def reset_password(data: ResetPasswordIn, db: Session = Depends(get_db)):
 
 
 def _to_user_out(user: User) -> UserOut:
-    out = UserOut.model_validate(user)
-    out.must_change_password = (
-        user.username == "admin" and verify_password("admin123", user.hashed_password)
-    )
-    return out
+    return UserOut.model_validate(user)
 
 
 @router.post("/login", response_model=TokenOut)

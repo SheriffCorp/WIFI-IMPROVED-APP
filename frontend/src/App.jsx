@@ -3,28 +3,34 @@ import {
   Wifi, LayoutDashboard, Map, Radio, Wrench, Globe, Crown, History, Search,
   Users as UsersIcon, LogOut, Key, Menu, X, GitBranch, FileBarChart, Sliders, AlertTriangle
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { useRouterStore } from './store/routerStore'
 import { useAuthStore } from './store/authStore'
 import { authApi, settingsApi } from './services/api'
-import Dashboard from './pages/Dashboard'
-import Inventory from './pages/Inventory'
-import MapView from './pages/MapView'
-import Monitor from './pages/Monitor'
-import MikroTik from './pages/MikroTik'
-import Sites from './pages/Sites'
-import Users from './pages/Users'
-import Login from './pages/Login'
-import Register from './pages/Register'
-import VerifyEmail from './pages/VerifyEmail'
-import ForgotPassword from './pages/ForgotPassword'
-import ResetPassword from './pages/ResetPassword'
-import SuperAdmin from './pages/SuperAdmin'
-import RouterDetail from './pages/RouterDetail'
-import Topology from './pages/Topology'
-import Reports from './pages/Reports'
-import Settings from './pages/Settings'
-import AuditLog from './pages/AuditLog'
+const Dashboard = lazy(() => import('./pages/Dashboard'))
+const Inventory = lazy(() => import('./pages/Inventory'))
+const MapView = lazy(() => import('./pages/MapView'))
+const Monitor = lazy(() => import('./pages/Monitor'))
+const MikroTik = lazy(() => import('./pages/MikroTik'))
+const Sites = lazy(() => import('./pages/Sites'))
+const Users = lazy(() => import('./pages/Users'))
+const Login = lazy(() => import('./pages/Login'))
+const Register = lazy(() => import('./pages/Register'))
+const VerifyEmail = lazy(() => import('./pages/VerifyEmail'))
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword'))
+const ResetPassword = lazy(() => import('./pages/ResetPassword'))
+const SuperAdmin = lazy(() => import('./pages/SuperAdmin'))
+const RouterDetail = lazy(() => import('./pages/RouterDetail'))
+const Topology = lazy(() => import('./pages/Topology'))
+const Reports = lazy(() => import('./pages/Reports'))
+const Settings = lazy(() => import('./pages/Settings'))
+const AuditLog = lazy(() => import('./pages/AuditLog'))
+
+const PageLoader = () => (
+  <div className="min-h-[40vh] flex items-center justify-center text-sm text-slate-400">
+    Loading…
+  </div>
+)
 
 export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -37,7 +43,7 @@ export default function App() {
   const [cmdQuery, setCmdQuery] = useState('')
   const navigate = useNavigate()
 
-  const { sites, routers, activeSiteId, setActiveSite, fetchSites } = useRouterStore()
+  const { sites, routers, activeSiteId, setActiveSite, fetchSites, error: routerError, clearError } = useRouterStore()
   const { token, user, logout, refreshMe } = useAuthStore()
 
   const loadBrand = () => {
@@ -93,14 +99,16 @@ export default function App() {
 
   if (!token) {
     return (
-      <Routes>
-        <Route path="/register"        element={<Register />} />
-        <Route path="/verify-email"    element={<VerifyEmail />} />
-        <Route path="/forgot-password" element={<ForgotPassword />} />
-        <Route path="/reset-password"  element={<ResetPassword />} />
-        <Route path="/login"           element={<Login />} />
-        <Route path="*"                element={<Login />} />
-      </Routes>
+      <Suspense fallback={<PageLoader />}>
+        <Routes>
+          <Route path="/register"        element={<Register />} />
+          <Route path="/verify-email"    element={<VerifyEmail />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password"  element={<ResetPassword />} />
+          <Route path="/login"           element={<Login />} />
+          <Route path="*"                element={<Login />} />
+        </Routes>
+      </Suspense>
     )
   }
 
@@ -235,36 +243,31 @@ export default function App() {
           <span className="font-semibold text-sm truncate">{brandName}</span>
         </header>
 
-        {user?.must_change_password && (
-          <div className="bg-amber-950/60 border-b border-amber-700/60 px-4 py-2 text-xs text-amber-200 flex items-center justify-between gap-2 print:hidden">
-            <span className="flex items-center gap-2">
-              <AlertTriangle size={14} className="text-amber-400 shrink-0" />
-              Security notice: You are still using the default <code>admin123</code> password.
-            </span>
-            <button onClick={() => { setPwMsg(null); setShowPwModal(true) }}
-              className="bg-amber-600 hover:bg-amber-500 text-white px-2.5 py-1 rounded text-[11px] font-semibold">
-              Change Now
-            </button>
-          </div>
-        )}
-
         <main className="flex-1 overflow-y-auto">
-          <Routes>
-            <Route path="/"            element={<Dashboard />} />
-            <Route path="/admin"       element={<SuperAdmin />} />
-            <Route path="/sites"       element={<Sites />} />
-            <Route path="/inventory"   element={<Inventory />} />
-            <Route path="/routers/:id" element={<RouterDetail />} />
-            <Route path="/topology"    element={<Topology />} />
-            <Route path="/map"         element={<MapView />} />
-            <Route path="/monitor"     element={<Monitor />} />
-            <Route path="/reports"     element={<Reports />} />
-            <Route path="/mikrotik"    element={<MikroTik />} />
-            <Route path="/users"       element={<Users />} />
-            <Route path="/audit"       element={<AuditLog />} />
-            <Route path="/settings"    element={<Settings />} />
-            <Route path="*"            element={<Navigate to="/" replace />} />
-          </Routes>
+          {routerError && (
+            <div className="mx-4 mt-4 flex items-center justify-between gap-3 rounded-lg border border-red-800 bg-red-950/60 px-4 py-3 text-xs text-red-200">
+              <span>{routerError}</span>
+              <button onClick={clearError} className="font-semibold text-red-300 hover:text-white">Dismiss</button>
+            </div>
+          )}
+          <Suspense fallback={<PageLoader />}>
+            <Routes>
+              <Route path="/"            element={<Dashboard />} />
+              <Route path="/admin"       element={<SuperAdmin />} />
+              <Route path="/sites"       element={<Sites />} />
+              <Route path="/inventory"   element={<Inventory />} />
+              <Route path="/routers/:id" element={<RouterDetail />} />
+              <Route path="/topology"    element={<Topology />} />
+              <Route path="/map"         element={<MapView />} />
+              <Route path="/monitor"     element={<Monitor />} />
+              <Route path="/reports"     element={<Reports />} />
+              <Route path="/mikrotik"    element={<MikroTik />} />
+              <Route path="/users"       element={<Users />} />
+              <Route path="/audit"       element={<AuditLog />} />
+              <Route path="/settings"    element={<Settings />} />
+              <Route path="*"            element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
         </main>
       </div>
 

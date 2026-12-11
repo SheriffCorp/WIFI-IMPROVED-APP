@@ -3,9 +3,9 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: wifiapp
-      POSTGRES_PASSWORD: wifiapp_change_me
-      POSTGRES_DB: wifiapp
+      POSTGRES_USER: ${POSTGRES_USER:-wifiapp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-wifiapp}
     volumes:
       - pgdata:/var/lib/postgresql/data
 
@@ -17,8 +17,11 @@ services:
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgresql://wifiapp:wifiapp_change_me@db:5432/wifiapp
-      SECRET_KEY: change-me-to-a-random-secret
+      DATABASE_URL: postgresql://${POSTGRES_USER:-wifiapp}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-wifiapp}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY}
+      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?Set BOOTSTRAP_ADMIN_PASSWORD}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
       PING_INTERVAL_SECONDS: 60
       CORS_ORIGINS: '["http://localhost:8000"]'
       # TELEGRAM_BOT_TOKEN: ""

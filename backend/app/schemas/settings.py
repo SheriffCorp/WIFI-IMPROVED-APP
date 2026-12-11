@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from typing import Optional
 
 
@@ -9,6 +9,8 @@ class PublicBrandOut(BaseModel):
 
 
 class AppSettingsOut(PublicBrandOut):
+    model_config = ConfigDict(from_attributes=True)
+
     ping_interval_seconds: int
     has_telegram_configured: bool = False
     telegram_chat_id: Optional[str] = None
@@ -36,10 +38,6 @@ class AppSettingsOut(PublicBrandOut):
     # Webhook
     webhook_url: Optional[str] = None
     has_webhook_configured: bool = False
-
-    class Config:
-        from_attributes = True
-
 
 class AppSettingsUpdate(BaseModel):
     brand_name: Optional[str] = None

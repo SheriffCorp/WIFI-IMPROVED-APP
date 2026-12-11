@@ -23,7 +23,9 @@ export const useRouterStore = create((set, get) => ({
     try {
       const sites = await siteApi.list()
       set({ sites })
-    } catch {}
+    } catch (e) {
+      set({ error: e.response?.data?.detail || e.message })
+    }
   },
 
   addSite: async (payload) => {
@@ -68,7 +70,9 @@ export const useRouterStore = create((set, get) => ({
       const { activeSiteId } = get()
       const data = await routerApi.stats(activeSiteId)
       set({ stats: data })
-    } catch {}
+    } catch (e) {
+      set({ error: e.response?.data?.detail || e.message })
+    }
   },
 
   addRouter: async (payload) => {
@@ -100,4 +104,6 @@ export const useRouterStore = create((set, get) => ({
     error: null,
     filters: { search: '', building: '', power_source: '', status: '' },
   }),
+
+  clearError: () => set({ error: null }),
 }))

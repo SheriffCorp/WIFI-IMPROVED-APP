@@ -8,7 +8,12 @@ _tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 _tmp_db.close()
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp_db.name}"
 os.environ["DISABLE_POLLER"] = "1"
+os.environ["SECRET_KEY"] = "test-secret-key-that-is-at-least-32-characters"
+os.environ["BOOTSTRAP_ADMIN_USERNAME"] = "test-admin"
+os.environ["BOOTSTRAP_ADMIN_PASSWORD"] = "test-admin-password"
+os.environ["BOOTSTRAP_ADMIN_EMAIL"] = "test-admin@example.com"
 
+from app.core.database import engine  # noqa: E402
 from app.main import app  # noqa: E402
 
 
@@ -16,11 +21,12 @@ from app.main import app  # noqa: E402
 def client():
     with TestClient(app) as c:
         yield c
+    engine.dispose()
     if os.path.exists(_tmp_db.name):
         os.unlink(_tmp_db.name)
 
 
-def _auth_header(client: TestClient, username: str = "admin", password: str = "admin123"):
+def _auth_header(client: TestClient, username: str = "test-admin", password: str = "test-admin-password"):
     r = client.post("/api/v1/auth/login", json={"username": username, "password": password})
     assert r.status_code == 200, r.text
     token = r.json()["access_token"]

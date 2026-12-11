@@ -3,8 +3,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from contextlib import asynccontextmanager
-from sqlalchemy import text, inspect
 import os, logging
+from pathlib import Path
+from alembic import command
+from alembic.config import Config
 
 from app.core.config import settings
 from app.core.database import engine, Base, SessionLocal
@@ -30,87 +32,10 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def _ensure_schema_migrations():
-    """Add new columns safely on existing SQLite or PostgreSQL databases."""
-    insp = inspect(engine)
-    is_pg = not settings.DATABASE_URL.startswith("sqlite")
-
-    with engine.connect() as conn:
-        # Ensure PostgreSQL UserRole enum includes SUPER_ADMIN
-        if is_pg:
-            try:
-                conn.execute(text("ALTER TYPE userrole ADD VALUE IF NOT EXISTS 'SUPER_ADMIN'"))
-                conn.commit()
-            except Exception:
-                conn.rollback()
-
-        if insp.has_table("users"):
-            u_cols = {c["name"] for c in insp.get_columns("users")}
-            u_ddls = {
-                "organization_id": "ALTER TABLE users ADD COLUMN organization_id INTEGER",
-                "email": "ALTER TABLE users ADD COLUMN email VARCHAR(160)",
-                "phone": "ALTER TABLE users ADD COLUMN phone VARCHAR(40)",
-                "email_verified": "ALTER TABLE users ADD COLUMN email_verified BOOLEAN DEFAULT TRUE NOT NULL",
-                "verification_token": "ALTER TABLE users ADD COLUMN verification_token VARCHAR(128)",
-                "reset_token": "ALTER TABLE users ADD COLUMN reset_token VARCHAR(128)",
-                "token_expires_at": "ALTER TABLE users ADD COLUMN token_expires_at TIMESTAMP",
-            }
-            for col, ddl in u_ddls.items():
-                if col not in u_cols:
-                    conn.execute(text(ddl))
-
-        if insp.has_table("sites"):
-            s_cols = {c["name"] for c in insp.get_columns("sites")}
-            for col, ddl in {
-                "organization_id": "ALTER TABLE sites ADD COLUMN organization_id INTEGER",
-                "mikrotik_host": "ALTER TABLE sites ADD COLUMN mikrotik_host VARCHAR(100)",
-                "mikrotik_port": "ALTER TABLE sites ADD COLUMN mikrotik_port INTEGER DEFAULT 8728",
-                "mikrotik_user": "ALTER TABLE sites ADD COLUMN mikrotik_user VARCHAR(64)",
-                "mikrotik_password": "ALTER TABLE sites ADD COLUMN mikrotik_password VARCHAR(128)",
-                "agent_token": "ALTER TABLE sites ADD COLUMN agent_token VARCHAR(128)",
-            }.items():
-                if col not in s_cols:
-                    conn.execute(text(ddl))
-
-        if insp.has_table("routers"):
-            r_cols = {c["name"] for c in insp.get_columns("routers")}
-            for col, ddl in {
-                "purchase_cost": "ALTER TABLE routers ADD COLUMN purchase_cost FLOAT",
-                "installed_at": "ALTER TABLE routers ADD COLUMN installed_at VARCHAR(20)",
-            }.items():
-                if col not in r_cols:
-                    conn.execute(text(ddl))
-
-        if insp.has_table("app_settings"):
-            st_cols = {c["name"] for c in insp.get_columns("app_settings")}
-            for col, ddl in {
-                "organization_id": "ALTER TABLE app_settings ADD COLUMN organization_id INTEGER",
-                "smtp_host": "ALTER TABLE app_settings ADD COLUMN smtp_host VARCHAR(120)",
-                "smtp_port": "ALTER TABLE app_settings ADD COLUMN smtp_port INTEGER DEFAULT 587",
-                "smtp_user": "ALTER TABLE app_settings ADD COLUMN smtp_user VARCHAR(120)",
-                "smtp_password": "ALTER TABLE app_settings ADD COLUMN smtp_password VARCHAR(200)",
-                "alert_emails": "ALTER TABLE app_settings ADD COLUMN alert_emails VARCHAR(500)",
-                "sms_provider": "ALTER TABLE app_settings ADD COLUMN sms_provider VARCHAR(32)",
-                "sms_username": "ALTER TABLE app_settings ADD COLUMN sms_username VARCHAR(120)",
-                "sms_api_key": "ALTER TABLE app_settings ADD COLUMN sms_api_key VARCHAR(200)",
-                "sms_sender_id": "ALTER TABLE app_settings ADD COLUMN sms_sender_id VARCHAR(40)",
-                "alert_phones": "ALTER TABLE app_settings ADD COLUMN alert_phones VARCHAR(500)",
-                "whatsapp_provider": "ALTER TABLE app_settings ADD COLUMN whatsapp_provider VARCHAR(32)",
-                "whatsapp_phone_id": "ALTER TABLE app_settings ADD COLUMN whatsapp_phone_id VARCHAR(120)",
-                "whatsapp_token": "ALTER TABLE app_settings ADD COLUMN whatsapp_token VARCHAR(300)",
-                "whatsapp_to": "ALTER TABLE app_settings ADD COLUMN whatsapp_to VARCHAR(500)",
-                "webhook_url": "ALTER TABLE app_settings ADD COLUMN webhook_url VARCHAR(500)",
-            }.items():
-                if col not in st_cols:
-                    conn.execute(text(ddl))
-            if is_pg:
-                try:
-                    conn.execute(text("CREATE SEQUENCE IF NOT EXISTS app_settings_id_seq"))
-                    conn.execute(text("ALTER TABLE app_settings ALTER COLUMN id SET DEFAULT nextval('app_settings_id_seq')"))
-                    conn.execute(text("SELECT setval('app_settings_id_seq', COALESCE((SELECT MAX(id) FROM app_settings), 0) + 1, false)"))
-                except Exception:
-                    conn.rollback()
-        conn.commit()
+def _run_database_migrations():
+    backend_dir = Path(__file__).resolve().parents[1]
+    alembic_cfg = Config(str(backend_dir / "alembic.ini"))
+    command.upgrade(alembic_cfg, "head")
 
 
 def _seed_defaults():
@@ -135,27 +60,32 @@ def _seed_defaults():
         db.query(Site).filter(Site.organization_id == None).update({"organization_id": default_org.id})
         db.commit()
 
-        # Promote initial admin to SUPER_ADMIN or seed one if none exist
+        # Create the first platform administrator only from explicit bootstrap configuration.
         if db.query(User).count() == 0:
+            if not settings.BOOTSTRAP_ADMIN_PASSWORD:
+                raise RuntimeError(
+                    "No users exist. Set BOOTSTRAP_ADMIN_PASSWORD (and optionally "
+                    "BOOTSTRAP_ADMIN_USERNAME/BOOTSTRAP_ADMIN_EMAIL) before starting the application."
+                )
             db.add(User(
                 organization_id=default_org.id,
-                username="admin",
+                username=settings.BOOTSTRAP_ADMIN_USERNAME,
+                email=settings.BOOTSTRAP_ADMIN_EMAIL or None,
                 full_name="Platform Super-Admin",
-                hashed_password=hash_password("admin123"),
+                hashed_password=hash_password(settings.BOOTSTRAP_ADMIN_PASSWORD),
                 role=UserRole.SUPER_ADMIN,
                 is_active=True,
                 email_verified=True,
             ))
             db.commit()
-            logger.info("Seeded default super-admin user (admin / admin123)")
+            logger.info("Seeded configured platform super-admin")
         else:
             has_super = db.query(User).filter(User.role == UserRole.SUPER_ADMIN).first()
             if not has_super:
-                first_admin = db.query(User).filter(User.username == "admin").first() or db.query(User).first()
-                if first_admin:
-                    first_admin.role = UserRole.SUPER_ADMIN
-                    first_admin.email_verified = True
-                    db.commit()
+                raise RuntimeError(
+                    "No Super-Admin user exists. Configure BOOTSTRAP_ADMIN_PASSWORD "
+                    "and run the bootstrap process before starting the application."
+                )
 
         if db.query(AppSettings).count() == 0:
             db.add(AppSettings(brand_name="Wi-Fi Network Manager", ping_interval_seconds=settings.PING_INTERVAL_SECONDS))
@@ -166,8 +96,7 @@ def _seed_defaults():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    _ensure_schema_migrations()
+    _run_database_migrations()
     _seed_defaults()
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
 

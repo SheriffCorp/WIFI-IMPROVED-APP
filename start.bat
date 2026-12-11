@@ -16,6 +16,11 @@ if not exist "frontend\dist\index.html" (
     cd ..
 )
 
+if not exist "backend\.env" (
+    echo ERROR: Create backend\.env from backend\.env.example and configure SECRET_KEY and BOOTSTRAP_ADMIN_PASSWORD.
+    exit /b 1
+)
+
 echo Starting Wi-Fi Network Manager at http://localhost:8000
 start "" http://localhost:8000
 cd backend

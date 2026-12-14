@@ -116,6 +116,45 @@ def test_sites_routers_maintenance_and_reports(client):
     assert client.get(f"/api/v1/routers/export/kml?site_id={site_id}", headers=headers).status_code == 200
 
 
+def test_router_topology_validation(client):
+    headers = _auth_header(client)
+    site_resp = client.post("/api/v1/sites/", json={
+        "name": "Topology Site",
+        "code": "TOP",
+    }, headers=headers)
+    assert site_resp.status_code == 201
+    site_id = site_resp.json()["id"]
+
+    root_resp = client.post("/api/v1/routers/", json={
+        "site_id": site_id,
+        "tag_id": "TOP-001",
+        "router_name": "Topology Root",
+    }, headers=headers)
+    assert root_resp.status_code == 201
+    root_id = root_resp.json()["id"]
+
+    child_resp = client.post("/api/v1/routers/", json={
+        "site_id": site_id,
+        "tag_id": "TOP-002",
+        "router_name": "Topology Child",
+        "upstream_router_id": root_id,
+    }, headers=headers)
+    assert child_resp.status_code == 201
+    child_id = child_resp.json()["id"]
+
+    assert client.patch(
+        f"/api/v1/routers/{root_id}",
+        json={"upstream_router_id": child_id},
+        headers=headers,
+    ).status_code == 400
+
+    assert client.patch(
+        f"/api/v1/routers/{child_id}",
+        json={"upstream_router_id": child_id},
+        headers=headers,
+    ).status_code == 400
+
+
 def test_mikrotik_parser_and_role_permissions(client):
     headers = _auth_header(client)
 

@@ -34,8 +34,8 @@ export default function Inventory() {
   const { user } = useAuthStore()
   const [searchParams] = useSearchParams()
 
-  const canEdit = user?.role === 'ADMIN' || user?.role === 'TECHNICIAN'
-  const isAdmin = user?.role === 'ADMIN'
+  const canEdit = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN' || user?.role === 'TECHNICIAN'
+  const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN'
 
   const [showForm, setShowForm] = useState(false)
   const [showLabels, setShowLabels] = useState(false)

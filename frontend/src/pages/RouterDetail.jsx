@@ -9,7 +9,7 @@ import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianG
 export default function RouterDetail() {
   const { id } = useParams()
   const { user } = useAuthStore()
-  const canEdit = user?.role === 'ADMIN' || user?.role === 'TECHNICIAN'
+  const canEdit = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN' || user?.role === 'TECHNICIAN'
 
   const [router, setRouter] = useState(null)
   const [blast, setBlast] = useState([])

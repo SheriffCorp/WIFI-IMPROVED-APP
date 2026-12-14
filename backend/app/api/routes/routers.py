@@ -94,6 +94,19 @@ def create_router(
     existing = router_service.get_router_by_site_and_tag(db, router_in.site_id, router_in.tag_id)
     if existing:
         raise HTTPException(status_code=400, detail=f"Tag ID {router_in.tag_id} already exists in this site")
+    if router_in.upstream_router_id is not None:
+        upstream = db.query(Router).filter(
+            Router.id == router_in.upstream_router_id,
+            Router.site_id == router_in.site_id,
+        ).first()
+        if not upstream:
+            raise HTTPException(status_code=400, detail="Upstream router must belong to the same site")
+    existing_name = db.query(Router).filter(
+        Router.site_id == router_in.site_id,
+        Router.router_name == router_in.router_name,
+    ).first()
+    if existing_name:
+        raise HTTPException(status_code=400, detail=f"Router name {router_in.router_name} already exists in this site")
     r = router_service.create_router(db, router_in)
     record_audit(db, user, "CREATE_ROUTER", f"{r.tag_id} · {r.router_name}", organization_id=site.organization_id)
     db.commit()
@@ -375,8 +388,67 @@ def update_router(
     user: User = Depends(require_tech_or_admin),
     db: Session = Depends(get_db),
 ):
-    _get_scoped_router(db, router_id, user)
+    r = _get_scoped_router(db, router_id, user)
+    data = router_in.model_dump(exclude_unset=True)
+
+    target_site_id = data.get("site_id", r.site_id)
+    target_site = db.query(Site).filter(Site.id == target_site_id)
+    if user.role != UserRole.SUPER_ADMIN:
+        target_site = target_site.filter(Site.organization_id == user.organization_id)
+    target_site = target_site.first()
+    if not target_site:
+        raise HTTPException(status_code=404, detail="Site not found")
+
+    if "tag_id" in data:
+        duplicate_tag = db.query(Router).filter(
+            Router.id != router_id,
+            Router.site_id == target_site_id,
+            Router.tag_id == data["tag_id"],
+        ).first()
+        if duplicate_tag:
+            raise HTTPException(status_code=400, detail=f"Tag ID {data['tag_id']} already exists in this site")
+    if "router_name" in data:
+        duplicate_name = db.query(Router).filter(
+            Router.id != router_id,
+            Router.site_id == target_site_id,
+            Router.router_name == data["router_name"],
+        ).first()
+        if duplicate_name:
+            raise HTTPException(status_code=400, detail=f"Router name {data['router_name']} already exists in this site")
+
+    if "upstream_router_id" in data:
+        upstream_id = data["upstream_router_id"]
+        if upstream_id is not None:
+            if upstream_id == router_id:
+                raise HTTPException(status_code=400, detail="A router cannot be its own upstream router")
+            upstream = db.query(Router).filter(
+                Router.id == upstream_id,
+                Router.site_id == target_site_id,
+            ).first()
+            if not upstream:
+                raise HTTPException(status_code=400, detail="Upstream router must belong to the same site")
+
+            seen = set()
+            current_id = upstream_id
+            while current_id is not None:
+                if current_id in seen:
+                    raise HTTPException(status_code=400, detail="Upstream router topology would contain a cycle")
+                seen.add(current_id)
+                if current_id == router_id:
+                    raise HTTPException(status_code=400, detail="Upstream router topology would contain a cycle")
+                current = db.query(Router).filter(Router.id == current_id).first()
+                current_id = current.upstream_router_id if current else None
+    elif r.site_id != target_site_id and r.upstream_router_id is not None:
+        upstream = db.query(Router).filter(
+            Router.id == r.upstream_router_id,
+            Router.site_id == target_site_id,
+        ).first()
+        if not upstream:
+            raise HTTPException(status_code=400, detail="Moving the router requires a same-site upstream router")
+
     r = router_service.update_router(db, router_id, router_in)
+    if not r:
+        raise HTTPException(status_code=404, detail="Router not found")
     return _to_router_out(r)
 
 

@@ -88,10 +88,14 @@ export default function App() {
     e.preventDefault()
     setPwMsg(null)
     try {
-      await authApi.changePassword(pwForm.current, pwForm.next)
+      const res = await authApi.changePassword(pwForm.current, pwForm.next)
+      if (res?.access_token && res?.user) {
+        useAuthStore.getState().setSession(res.access_token, res.user)
+      } else {
+        await refreshMe()
+      }
       setPwMsg({ ok: true, text: 'Password updated successfully.' })
       setPwForm({ current: '', next: '' })
-      refreshMe()
     } catch (err) {
       setPwMsg({ ok: false, text: err.response?.data?.detail || err.message })
     }

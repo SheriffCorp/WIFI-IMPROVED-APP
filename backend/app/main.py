@@ -186,7 +186,10 @@ if FRONTEND_DIST:
     def serve_spa(full_path: str):
         if full_path.startswith(("api/", "uploads/")):
             raise HTTPException(status_code=404, detail="Not found")
-        candidate = os.path.join(FRONTEND_DIST, full_path)
+        dist_root = os.path.abspath(FRONTEND_DIST)
+        candidate = os.path.abspath(os.path.join(dist_root, full_path))
+        if os.path.commonpath([dist_root, candidate]) != dist_root:
+            raise HTTPException(status_code=404, detail="Not found")
         if full_path and os.path.isfile(candidate):
             return FileResponse(candidate)
-        return FileResponse(os.path.join(FRONTEND_DIST, "index.html"))
+        return FileResponse(os.path.join(dist_root, "index.html"))

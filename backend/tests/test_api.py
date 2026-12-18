@@ -277,3 +277,122 @@ def test_secrets_fail_loudly_when_decryption_is_invalid():
     assert decrypt_secret(encrypted) == "sensitive-value"
     with pytest.raises(SecretDecryptionError):
         decrypt_secret("enc::invalid-token")
+
+
+def test_router_delete_cascade_bssid_multitenant_and_csv_savepoint(client):
+    from app.models.router import RouterStatus, UptimeEvent
+    from app.services.notifications import _load_settings
+
+    headers = _auth_header(client, "test-admin", "new-admin-password")
+    site_resp = client.post("/api/v1/sites/", json={"name": "Cascade Site", "code": "CAS"}, headers=headers)
+    assert site_resp.status_code == 201
+    site_id = site_resp.json()["id"]
+
+    root_resp = client.post("/api/v1/routers/", json={
+        "site_id": site_id,
+        "tag_id": "CAS-001",
+        "router_name": "Cascade Root",
+        "bssid_2ghz": "AA:BB:CC:DD:EE:01",
+    }, headers=headers)
+    assert root_resp.status_code == 201
+    root_id = root_resp.json()["id"]
+
+    child_resp = client.post("/api/v1/routers/", json={
+        "site_id": site_id,
+        "tag_id": "CAS-002",
+        "router_name": "Cascade Child",
+        "upstream_router_id": root_id,
+    }, headers=headers)
+    assert child_resp.status_code == 201
+    child_id = child_resp.json()["id"]
+
+    db = SessionLocal()
+    try:
+        db.add(UptimeEvent(router_id=root_id, status=RouterStatus.ONLINE, response_ms=2.5))
+        db.commit()
+    finally:
+        db.close()
+
+    # Deleting root with uptime history & downstream child succeeds and detaches child
+    assert client.delete(f"/api/v1/routers/{root_id}", headers=headers).status_code == 204
+    child_after = client.get(f"/api/v1/routers/{child_id}", headers=headers)
+    assert child_after.status_code == 200
+    assert child_after.json()["upstream_router_id"] is None
+
+    # CSV import: invalid row must not roll back earlier valid row
+    csv_body = (
+        "tag_id,router_name,gps_lat\n"
+        "CAS-010,Valid CSV AP,-1.25\n"
+        "CAS-011,Bad CSV AP,not-a-float\n"
+    )
+    csv_resp = client.post(
+        "/api/v1/routers/import-csv",
+        data={"site_id": str(site_id)},
+        files={"file": ("routers.csv", csv_body, "text/csv")},
+        headers=headers,
+    )
+    assert csv_resp.status_code == 200
+    assert csv_resp.json()["created"] == 1
+    assert csv_resp.json()["skipped"] == 1
+    routers_list = client.get(f"/api/v1/routers/?site_id={site_id}", headers=headers).json()
+    assert any(r["tag_id"] == "CAS-010" for r in routers_list)
+
+    # Same BSSID in another organization does not collide, and missing org settings does not leak
+    db = SessionLocal()
+    try:
+        org_b = Organization(
+            name="Org B",
+            slug="org-b-bssid",
+            plan=PlanTier.PRO,
+            status=OrgStatus.ACTIVE,
+            max_sites=10,
+            max_routers=100,
+        )
+        db.add(org_b)
+        db.flush()
+        site_b = Site(organization_id=org_b.id, name="Org B Site", code="ORGB")
+        db.add(site_b)
+        db.flush()
+        db.add(Router(site_id=site_b.id, tag_id="ORGB-001", router_name="Org B AP", bssid_2ghz="AA:BB:CC:DD:EE:01"))
+        db.commit()
+        org_b_id = org_b.id
+    finally:
+        db.close()
+
+    assert _load_settings(org_b_id) is None
+
+
+def test_must_change_password_enforcement_and_new_token_on_change(client):
+    db = SessionLocal()
+    try:
+        default_org = db.query(Organization).first()
+        forced_user = User(
+            organization_id=default_org.id,
+            username="forced-change",
+            email="forced@example.com",
+            hashed_password=hash_password("temp-password-123"),
+            role=UserRole.ADMIN,
+            is_active=True,
+            email_verified=True,
+            must_change_password=True,
+        )
+        db.add(forced_user)
+        db.commit()
+    finally:
+        db.close()
+
+    forced_headers = _auth_header(client, "forced-change", "temp-password-123")
+    # Restricted endpoints are blocked until password is changed
+    assert client.get("/api/v1/sites/", headers=forced_headers).status_code == 403
+    # /auth/me and /auth/change-password remain accessible
+    assert client.get("/api/v1/auth/me", headers=forced_headers).status_code == 200
+
+    chg = client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "temp-password-123", "new_password": "permanent-password-123"},
+        headers=forced_headers,
+    )
+    assert chg.status_code == 200
+    new_token = chg.json()["access_token"]
+    new_headers = {"Authorization": f"Bearer {new_token}"}
+    assert client.get("/api/v1/sites/", headers=new_headers).status_code == 200

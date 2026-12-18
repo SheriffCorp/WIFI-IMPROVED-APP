@@ -14,10 +14,25 @@ from app.services.router_service import get_blast_radius
 from app.services.notifications import dispatch_alert, send_telegram  # noqa: F401
 
 logger = logging.getLogger(__name__)
+_background_tasks: set[asyncio.Task] = set()
 
 
-async def ping_ip(ip: str) -> tuple[bool, float]:
-    """Return (reachable, response_ms)."""
+def _schedule_alert(coro) -> None:
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+
+    def _on_done(t: asyncio.Task) -> None:
+        _background_tasks.discard(t)
+        if not t.cancelled():
+            exc = t.exception()
+            if exc:
+                logger.error("Alert dispatch failed: %s", exc)
+
+    task.add_done_callback(_on_done)
+
+
+def _ping_ip_sync(ip: str) -> tuple[bool, float]:
+    """Run ICMP ping synchronously in a worker thread."""
     param = "-n" if platform.system().lower() == "windows" else "-c"
     start = time.monotonic()
     try:
@@ -29,6 +44,11 @@ async def ping_ip(ip: str) -> tuple[bool, float]:
         return result.returncode == 0, round(elapsed_ms, 1)
     except Exception:
         return False, 0.0
+
+
+async def ping_ip(ip: str) -> tuple[bool, float]:
+    """Return (reachable, response_ms) without blocking the event loop."""
+    return await asyncio.to_thread(_ping_ip_sync, ip)
 
 
 def compute_uptime_30d(db: Session, router_id: int) -> float | None:
@@ -85,7 +105,7 @@ async def process_status_alerts(
         plain += f"Time: {ts}"
         html += f"⏱ {ts}"
         org_id = router.site.organization_id if router.site else None
-        asyncio.create_task(dispatch_alert(subject, plain, html, organization_id=org_id))
+        _schedule_alert(dispatch_alert(subject, plain, html, organization_id=org_id))
 
     for rid, router in newly_online.items():
         site_label = router.site.name if router.site else "Unknown Site"
@@ -99,7 +119,7 @@ async def process_status_alerts(
             f"🌐 IP: <code>{router.management_ip}</code>\n"
             f"⏱ {ts}"
         )
-        asyncio.create_task(dispatch_alert(subject, plain, html, organization_id=org_id))
+        _schedule_alert(dispatch_alert(subject, plain, html, organization_id=org_id))
 
 
 async def poll_all_routers():

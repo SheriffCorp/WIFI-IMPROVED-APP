@@ -317,58 +317,59 @@ async def import_csv(
             )
 
         try:
-            if existing:
-                if ip:
-                    existing.management_ip = ip
-                if bssid and not existing.bssid_2ghz:
-                    existing.bssid_2ghz = bssid
-                if norm.get("building"):
-                    existing.building = norm["building"]
-                if norm.get("floor_or_pole"):
-                    existing.floor_or_pole = norm["floor_or_pole"]
-                if norm.get("power_source"):
-                    existing.power_source = norm["power_source"]
-                updated += 1
-            else:
-                if user.role != UserRole.SUPER_ADMIN and user.organization:
-                    current_count = (
-                        db.query(Router)
-                        .join(Site, Router.site_id == Site.id)
-                        .filter(Site.organization_id == user.organization_id)
-                        .count()
+            with db.begin_nested():
+                if existing:
+                    if ip:
+                        existing.management_ip = ip
+                    if bssid and not existing.bssid_2ghz:
+                        existing.bssid_2ghz = bssid
+                    if norm.get("building"):
+                        existing.building = norm["building"]
+                    if norm.get("floor_or_pole"):
+                        existing.floor_or_pole = norm["floor_or_pole"]
+                    if norm.get("power_source"):
+                        existing.power_source = norm["power_source"]
+                    db.flush()
+                    updated += 1
+                else:
+                    if user.role != UserRole.SUPER_ADMIN and user.organization:
+                        current_count = (
+                            db.query(Router)
+                            .join(Site, Router.site_id == Site.id)
+                            .filter(Site.organization_id == user.organization_id)
+                            .count()
+                        )
+                        if current_count + created >= user.organization.max_routers:
+                            skipped += 1
+                            errors.append(f"Row {idx}: Plan router limit ({user.organization.max_routers}) reached")
+                            continue
+                    if not tag_id:
+                        tag_id = f"{site.code}-{created + 1:03d}"
+                    if not router_name:
+                        router_name = f"{site.code}-AP-{tag_id}"
+                    lat = float(norm["gps_lat"]) if norm.get("gps_lat") else None
+                    lon = float(norm["gps_lon"]) if norm.get("gps_lon") else None
+                    order = int(norm["power_chain_order"]) if norm.get("power_chain_order") else None
+                    r = Router(
+                        site_id=site_id,
+                        tag_id=tag_id,
+                        router_name=router_name,
+                        bssid_2ghz=bssid,
+                        management_ip=ip,
+                        building=norm.get("building") or None,
+                        floor_or_pole=norm.get("floor_or_pole") or None,
+                        gps_lat=lat,
+                        gps_lon=lon,
+                        power_source=norm.get("power_source") or "Unknown",
+                        power_chain_order=order,
+                        hardware_model=norm.get("hardware_model") or None,
+                        ssid=norm.get("ssid") or None,
+                        notes=norm.get("notes") or None,
                     )
-                    if current_count + created >= user.organization.max_routers:
-                        skipped += 1
-                        errors.append(f"Row {idx}: Plan router limit ({user.organization.max_routers}) reached")
-                        continue
-                if not tag_id:
-                    tag_id = f"{site.code}-{created + 1:03d}"
-                if not router_name:
-                    router_name = f"{site.code}-AP-{tag_id}"
-                lat = float(norm["gps_lat"]) if norm.get("gps_lat") else None
-                lon = float(norm["gps_lon"]) if norm.get("gps_lon") else None
-                order = int(norm["power_chain_order"]) if norm.get("power_chain_order") else None
-                r = Router(
-                    site_id=site_id,
-                    tag_id=tag_id,
-                    router_name=router_name,
-                    bssid_2ghz=bssid,
-                    management_ip=ip,
-                    building=norm.get("building") or None,
-                    floor_or_pole=norm.get("floor_or_pole") or None,
-                    gps_lat=lat,
-                    gps_lon=lon,
-                    power_source=norm.get("power_source") or "Unknown",
-                    power_chain_order=order,
-                    hardware_model=norm.get("hardware_model") or None,
-                    ssid=norm.get("ssid") or None,
-                    notes=norm.get("notes") or None,
-                )
-                db.add(r)
-                db.flush()
-                created += 1
+                    db.add(r)
+                    db.flush()
+                    created += 1
         except Exception as e:
-            db.rollback()
             skipped += 1
             errors.append(f"Row {idx}: {e}")
 

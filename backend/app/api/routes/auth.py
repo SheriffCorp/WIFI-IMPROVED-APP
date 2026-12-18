@@ -260,7 +260,8 @@ def change_password(
     user.must_change_password = False
     user.token_version += 1
     db.commit()
-    return {"message": "Password updated"}
+    db.refresh(user)
+    return {"message": "Password updated", "access_token": create_access_token(user), "user": _to_user_out(user)}
 
 
 @router.get("/users", response_model=List[UserOut])

@@ -2,7 +2,7 @@ from sqlalchemy import (
     Column, Integer, String, Float,
     DateTime, ForeignKey, Text, Enum as SAEnum, UniqueConstraint
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import backref, relationship
 from sqlalchemy.sql import func
 import enum
 from app.core.database import Base
@@ -30,7 +30,7 @@ class Router(Base):
     router_name = Column(String(100), nullable=False, index=True)
 
     # --- Radio / Network ---
-    bssid_2ghz = Column(String(17), unique=True, nullable=True)
+    bssid_2ghz = Column(String(17), nullable=True, index=True)
     bssid_5ghz = Column(String(17), nullable=True)
     management_ip = Column(String(15), nullable=True, index=True)
 
@@ -47,7 +47,7 @@ class Router(Base):
     power_chain_order = Column(Integer, nullable=True)
 
     # --- Data / Topology Chain ---
-    upstream_router_id = Column(Integer, ForeignKey("routers.id"), nullable=True)
+    upstream_router_id = Column(Integer, ForeignKey("routers.id", ondelete="SET NULL"), nullable=True)
     upstream_router = relationship("Router", remote_side=[id], backref="downstream_routers")
 
     # --- Hardware & Valuation ---
@@ -77,8 +77,8 @@ class UptimeEvent(Base):
     __tablename__ = "uptime_events"
 
     id = Column(Integer, primary_key=True, index=True)
-    router_id = Column(Integer, ForeignKey("routers.id"), nullable=False)
-    router = relationship("Router", backref="uptime_events")
+    router_id = Column(Integer, ForeignKey("routers.id", ondelete="CASCADE"), nullable=False, index=True)
+    router = relationship("Router", backref=backref("uptime_events", cascade="all, delete-orphan"))
     status = Column(SAEnum(RouterStatus), nullable=False)
     recorded_at = Column(DateTime(timezone=True), server_default=func.now())
     response_ms = Column(Float, nullable=True)

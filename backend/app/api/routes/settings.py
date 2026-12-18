@@ -127,7 +127,13 @@ async def test_channel(channel: str, admin: User = Depends(require_admin), db: S
     text = f"This is a test notification from {s.brand_name}."
 
     if channel == "telegram":
-        ok = await send_telegram(f"✅ <b>{s.brand_name}</b> — Telegram alert test successful!", token=s.telegram_bot_token, chat_id=s.telegram_chat_id)
+        ok = await send_telegram(
+            f"✅ <b>{s.brand_name}</b> — Telegram alert test successful!",
+            token=s.telegram_bot_token,
+            chat_id=s.telegram_chat_id,
+            s=s,
+            allow_env_fallback=(org_id is None),
+        )
     elif channel == "email":
         ok = await send_email(subject, text, s=s)
     elif channel == "sms":

@@ -53,10 +53,8 @@ export const useRouterStore = create((set, get) => ({
   fetchRouters: async () => {
     set({ loading: true, error: null })
     try {
-      const { filters, activeSiteId } = get()
-      const params = Object.fromEntries(
-        Object.entries(filters).filter(([, v]) => v !== '')
-      )
+      const { activeSiteId } = get()
+      const params = {}
       if (activeSiteId !== null) params.site_id = activeSiteId
       const data = await routerApi.list(params)
       set({ routers: data, loading: false })

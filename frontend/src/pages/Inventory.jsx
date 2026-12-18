@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
 import { useRouterStore } from '../store/routerStore'
 import { useAuthStore } from '../store/authStore'
@@ -54,7 +54,22 @@ export default function Inventory() {
     fetchSites()
   }, [])
 
-  useEffect(() => { fetchRouters() }, [filters, activeSiteId])
+  useEffect(() => { fetchRouters() }, [activeSiteId])
+
+  const filteredRouters = useMemo(() => {
+    const q = filters.search.trim().toLowerCase()
+    const b = filters.building.trim().toLowerCase()
+    return routers.filter((r) => {
+      if (q) {
+        const hay = `${r.tag_id || ''} ${r.router_name || ''} ${r.management_ip || ''} ${r.bssid_2ghz || ''} ${r.building || ''}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      if (b && !(r.building || '').toLowerCase().includes(b)) return false
+      if (filters.power_source && r.power_source !== filters.power_source) return false
+      if (filters.status && r.status !== filters.status) return false
+      return true
+    })
+  }, [routers, filters])
 
   const saveQueue = (q) => {
     setOfflineQueue(q)
@@ -141,15 +156,15 @@ export default function Inventory() {
     e.preventDefault()
     setError(null)
     const payload = { ...form, site_id: Number(form.site_id) }
-    if (payload.gps_lat === '') delete payload.gps_lat
+    if (payload.gps_lat === '') payload.gps_lat = null
     else payload.gps_lat = Number(payload.gps_lat)
-    if (payload.gps_lon === '') delete payload.gps_lon
+    if (payload.gps_lon === '') payload.gps_lon = null
     else payload.gps_lon = Number(payload.gps_lon)
-    if (payload.upstream_router_id === '') delete payload.upstream_router_id
+    if (payload.upstream_router_id === '') payload.upstream_router_id = null
     else payload.upstream_router_id = Number(payload.upstream_router_id)
-    if (payload.power_chain_order === '') delete payload.power_chain_order
+    if (payload.power_chain_order === '') payload.power_chain_order = null
     else payload.power_chain_order = Number(payload.power_chain_order)
-    if (payload.purchase_cost === '') delete payload.purchase_cost
+    if (payload.purchase_cost === '') payload.purchase_cost = null
     else payload.purchase_cost = Number(payload.purchase_cost)
 
     try {
@@ -294,10 +309,10 @@ export default function Inventory() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800">
-              {routers.length === 0 && (
+              {filteredRouters.length === 0 && (
                 <tr><td colSpan={activeSiteId ? 9 : 10} className="py-10 text-center text-slate-500">No routers found.</td></tr>
               )}
-              {routers.map(r => (
+              {filteredRouters.map(r => (
                 <tr key={r.id} className="hover:bg-slate-800/50 transition-colors">
                   {!activeSiteId && (
                     <td className="px-3 py-2.5 text-xs font-mono text-slate-400 whitespace-nowrap">{r.site_code || '—'}</td>

@@ -26,7 +26,7 @@ class Site(Base):
     mikrotik_host = Column(String(100), nullable=True)
     mikrotik_port = Column(Integer, nullable=True, default=8728)
     mikrotik_user = Column(String(64), nullable=True)
-    mikrotik_password = Column(String(128), nullable=True)
+    mikrotik_password = Column(Text, nullable=True)
     agent_token = Column(String(128), nullable=True, unique=True, index=True)
 
     notes = Column(Text, nullable=True)

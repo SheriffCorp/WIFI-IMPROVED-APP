@@ -83,6 +83,11 @@ def get_current_user(
 
 
 def get_active_user(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
+    if user.must_change_password:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Password change required before accessing this resource.",
+        )
     if user.role == UserRole.SUPER_ADMIN:
         return user
     org = user.organization
@@ -112,7 +117,7 @@ def require_admin(user: User = Depends(get_active_user)) -> User:
     return user
 
 
-def require_super_admin(user: User = Depends(get_current_user)) -> User:
+def require_super_admin(user: User = Depends(get_active_user)) -> User:
     if user.role != UserRole.SUPER_ADMIN:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Super-Admin role required")
     return user

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { MapContainer, TileLayer, CircleMarker, Polyline, Popup, useMap } from 'react-leaflet'
 import { routerApi } from '../services/api'
 import { useRouterStore } from '../store/routerStore'
@@ -26,13 +26,14 @@ function FitBounds({ features, fallbackCenter }) {
     } else if (fallbackCenter) {
       map.setView(fallbackCenter, 14)
     }
-  }, [features, fallbackCenter])
+  }, [map, features, fallbackCenter])
   return null
 }
 
 export default function MapView() {
   const { activeSiteId, sites } = useRouterStore()
   const [geojson, setGeojson] = useState(null)
+  const [loadError, setLoadError] = useState(null)
   const [showTopology, setShowTopology] = useState(true)
   const [colorBy, setColorBy] = useState('power')
   const [selected, setSelected] = useState(null)
@@ -40,17 +41,20 @@ export default function MapView() {
 
   useEffect(() => {
     setGeojson(null)
+    setLoadError(null)
     setSelected(null)
     setBlastRadius([])
-    routerApi.geojson(activeSiteId).then(setGeojson)
+    routerApi.geojson(activeSiteId)
+      .then(setGeojson)
+      .catch(err => setLoadError(err.response?.data?.detail || err.message || 'Failed to load map data'))
   }, [activeSiteId])
 
   const activeSite = sites.find(s => s.id === activeSiteId)
-  const fallbackCenter = (activeSite?.default_lat != null && activeSite?.default_lon != null)
-    ? [activeSite.default_lat, activeSite.default_lon]
-    : [0, 20]
+  const fallbackLat = activeSite?.default_lat ?? 0
+  const fallbackLon = activeSite?.default_lon ?? 20
+  const fallbackCenter = useMemo(() => [fallbackLat, fallbackLon], [fallbackLat, fallbackLon])
 
-  const features = geojson?.features || []
+  const features = useMemo(() => geojson?.features || [], [geojson])
   const powerColorMap = {}
   features.forEach(f => getPowerColor(f.properties.power_source, powerColorMap))
 
@@ -76,6 +80,7 @@ export default function MapView() {
     } catch {}
   }
 
+  if (loadError) return <div className="flex items-center justify-center h-full text-red-400">{loadError}</div>
   if (!geojson) return <div className="flex items-center justify-center h-full text-slate-400">Loading map…</div>
 
   if (features.length === 0) return (

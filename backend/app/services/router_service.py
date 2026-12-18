@@ -77,6 +77,9 @@ def delete_router(db: Session, router_id: int) -> bool:
     db_router = get_router(db, router_id)
     if not db_router:
         return False
+    db.query(Router).filter(Router.upstream_router_id == router_id).update(
+        {"upstream_router_id": None}, synchronize_session=False
+    )
     db.delete(db_router)
     db.commit()
     return True

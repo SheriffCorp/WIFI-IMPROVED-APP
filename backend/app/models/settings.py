@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, ForeignKey
+from sqlalchemy import Column, Integer, String, Text, ForeignKey
 from app.core.database import Base
 
 
@@ -13,27 +13,27 @@ class AppSettings(Base):
     ping_interval_seconds = Column(Integer, nullable=False, default=60)
 
     # Telegram
-    telegram_bot_token = Column(String(200), nullable=True)
+    telegram_bot_token = Column(Text, nullable=True)
     telegram_chat_id = Column(String(64), nullable=True)
 
     # Email (SMTP)
     smtp_host = Column(String(120), nullable=True)
     smtp_port = Column(Integer, nullable=True, default=587)
     smtp_user = Column(String(120), nullable=True)
-    smtp_password = Column(String(200), nullable=True)
+    smtp_password = Column(Text, nullable=True)
     alert_emails = Column(String(500), nullable=True)
 
     # SMS (Africa's Talking / Twilio)
     sms_provider = Column(String(32), nullable=True)
     sms_username = Column(String(120), nullable=True)
-    sms_api_key = Column(String(200), nullable=True)
+    sms_api_key = Column(Text, nullable=True)
     sms_sender_id = Column(String(40), nullable=True)
     alert_phones = Column(String(500), nullable=True)
 
     # WhatsApp (Meta Cloud API or Twilio)
     whatsapp_provider = Column(String(32), nullable=True)
     whatsapp_phone_id = Column(String(120), nullable=True)
-    whatsapp_token = Column(String(300), nullable=True)
+    whatsapp_token = Column(Text, nullable=True)
     whatsapp_to = Column(String(500), nullable=True)
 
     # Generic / Slack / Discord Webhook

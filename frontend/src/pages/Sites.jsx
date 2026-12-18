@@ -60,13 +60,13 @@ export default function Sites() {
     e.preventDefault()
     setError(null)
     const payload = { ...form }
-    if (payload.uplink_mbps === '') delete payload.uplink_mbps
+    if (payload.uplink_mbps === '') payload.uplink_mbps = null
     else payload.uplink_mbps = Number(payload.uplink_mbps)
-    if (payload.default_lat === '') delete payload.default_lat
+    if (payload.default_lat === '') payload.default_lat = null
     else payload.default_lat = Number(payload.default_lat)
-    if (payload.default_lon === '') delete payload.default_lon
+    if (payload.default_lon === '') payload.default_lon = null
     else payload.default_lon = Number(payload.default_lon)
-    if (payload.mikrotik_port === '') delete payload.mikrotik_port
+    if (payload.mikrotik_port === '') payload.mikrotik_port = null
     else payload.mikrotik_port = Number(payload.mikrotik_port)
     if (editing && !payload.mikrotik_password) delete payload.mikrotik_password
 

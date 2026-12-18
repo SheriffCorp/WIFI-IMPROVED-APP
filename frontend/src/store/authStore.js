@@ -30,6 +30,12 @@ export const useAuthStore = create((set) => ({
     }
   },
 
+  setSession: (token, user) => {
+    localStorage.setItem('wifi_token', token)
+    localStorage.setItem('wifi_user', JSON.stringify(user))
+    set({ token, user })
+  },
+
   logout: () => {
     localStorage.removeItem('wifi_token')
     localStorage.removeItem('wifi_user')

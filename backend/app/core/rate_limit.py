@@ -13,7 +13,8 @@ def check_rate_limit(
     window_seconds: int = 300,
 ):
     """Persisted sliding-window rate limiter shared by all application workers."""
-    ip = request.client.host if request.client else "unknown"
+    forwarded_for = request.headers.get("x-forwarded-for", "")
+    ip = forwarded_for.split(",")[0].strip() if forwarded_for else (request.client.host if request.client else "unknown")
     key = f"{ip}:{key_suffix}"
     cutoff = datetime.now(timezone.utc) - timedelta(seconds=window_seconds)
     db.query(AuthAttempt).filter(AuthAttempt.attempted_at < cutoff).delete(synchronize_session=False)

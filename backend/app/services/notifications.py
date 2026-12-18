@@ -23,24 +23,33 @@ def _load_settings(organization_id: int | None = None) -> AppSettings | None:
     db = SessionLocal()
     try:
         if organization_id is not None:
-            s = db.query(AppSettings).filter(AppSettings.organization_id == organization_id).first()
-            if s:
-                return s
-        return db.query(AppSettings).filter(AppSettings.organization_id == None).first() or db.query(AppSettings).first()
+            return db.query(AppSettings).filter(AppSettings.organization_id == organization_id).first()
+        return db.query(AppSettings).filter(AppSettings.organization_id == None).first()
     finally:
         db.close()
 
 
-async def send_telegram(message: str, token: str | None = None, chat_id: str | None = None) -> bool:
-    s = _load_settings() if (not token or not chat_id) else None
-    token = decrypt_secret(token) or decrypt_secret(s.telegram_bot_token if s else None) or env_settings.TELEGRAM_BOT_TOKEN
-    chat_id = chat_id or (s.telegram_chat_id if s else None) or env_settings.TELEGRAM_CHAT_ID
-    if not token or not chat_id:
+async def send_telegram(
+    message: str,
+    token: str | None = None,
+    chat_id: str | None = None,
+    s: AppSettings | None = None,
+    allow_env_fallback: bool = True,
+) -> bool:
+    if s is None and (not token or not chat_id):
+        s = _load_settings()
+    raw_token = token or (s.telegram_bot_token if s else None)
+    resolved_token = decrypt_secret(raw_token) if raw_token else None
+    resolved_chat = chat_id or (s.telegram_chat_id if s else None)
+    if allow_env_fallback:
+        resolved_token = resolved_token or env_settings.TELEGRAM_BOT_TOKEN
+        resolved_chat = resolved_chat or env_settings.TELEGRAM_CHAT_ID
+    if not resolved_token or not resolved_chat:
         return False
-    url = TELEGRAM_API.format(token=token)
+    url = TELEGRAM_API.format(token=resolved_token)
     async with httpx.AsyncClient() as client:
         try:
-            resp = await client.post(url, json={"chat_id": chat_id, "text": message, "parse_mode": "HTML"}, timeout=6)
+            resp = await client.post(url, json={"chat_id": resolved_chat, "text": message, "parse_mode": "HTML"}, timeout=6)
             return resp.status_code == 200
         except Exception as e:
             logger.warning(f"Telegram failed: {e}")
@@ -155,7 +164,8 @@ async def send_platform_email(to_email: str, subject: str, body: str, html_body:
     if not (host and user and password):
         s = _load_settings()
         if s and s.smtp_host and s.smtp_user and s.smtp_password:
-            host, port, user, password = s.smtp_host, s.smtp_port or 587, s.smtp_user, s.smtp_password
+            host, port, user = s.smtp_host, s.smtp_port or 587, s.smtp_user
+            password = decrypt_secret(s.smtp_password)
 
     if not (host and user and password and to_email):
         logger.warning("Platform email not configured; skipping email to %s", to_email)
@@ -307,10 +317,18 @@ async def send_webhook(subject: str, text: str, s: AppSettings | None = None) ->
 async def dispatch_alert(subject: str, plain_text: str, html_text: str | None = None, organization_id: int | None = None):
     """Fire all configured notification channels in parallel for the target organization."""
     s = _load_settings(organization_id)
+    if organization_id is not None and s is None:
+        return
     tg_token = s.telegram_bot_token if s else None
     tg_chat = s.telegram_chat_id if s else None
     await asyncio.gather(
-        send_telegram(html_text or plain_text, token=tg_token, chat_id=tg_chat),
+        send_telegram(
+            html_text or plain_text,
+            token=tg_token,
+            chat_id=tg_chat,
+            s=s,
+            allow_env_fallback=(organization_id is None),
+        ),
         send_email(subject, plain_text, s=s),
         send_sms(f"{subject}: {plain_text}"[:300], s=s),
         send_whatsapp(f"{subject}\n{plain_text}", s=s),

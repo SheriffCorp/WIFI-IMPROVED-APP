@@ -12,7 +12,8 @@ export default function AuthImage({ src, alt, className }) {
 
     let active = true
     let currentUrl = null
-    api.get(src, { responseType: 'blob' })
+    const requestPath = src.startsWith('/api/v1/') ? src.slice('/api/v1'.length) : src
+    api.get(requestPath, { responseType: 'blob' })
       .then((response) => {
         if (!active) return
         currentUrl = URL.createObjectURL(response.data)
